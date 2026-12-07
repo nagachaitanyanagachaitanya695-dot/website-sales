@@ -1,5 +1,5 @@
 'use strict';
-/* global L, h, api, toast, guard, inr, state, put, onCleanup, VIEWS, fx, t, km */
+/* global mapkit, whenMounted, getPosition, render, h, api, toast, guard, inr, state, put, onCleanup, VIEWS, fx, t, km */
 // Live tracking (like Ola / Rapido): agent goes On duty → phone sends GPS every ~15 s → owner's map moves live.
 
 function haversine(a, b) {
@@ -93,64 +93,53 @@ async function dutyCard() {
       : 'Go on duty before you ride to your first shop, so your petrol (per km) and time get paid.'));
 }
 
-// ---------- map helpers ----------
-function baseMap(el, center = [20.59, 78.96], zoom = 5) {
-  const map = L.map(el, { zoomControl: true, attributionControl: true }).setView(center, zoom);
-  const cfg = state.catalog?.map || {};
-  L.tileLayer(cfg.tiles || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: cfg.attribution || '' }).addTo(map);
-  onCleanup(() => map.remove());
-  setTimeout(() => map.invalidateSize(), 50);
-  return map;
+// ---------- maps (Google Maps when configured — see mapkit.js) ----------
+async function newMap(el, center, zoom) {
+  const m = await mapkit.create(el, center, zoom);
+  onCleanup(() => m.remove());
+  return m;
 }
-const STATUS_COLOR = { new: '#e2552b', visited: '#b7791f', lead: '#1f8a4c', not_interested: '#9a9a9a' };
-function shopMarker(b) {
-  return L.circleMarker([b.lat, b.lng], { radius: 7, weight: 2, color: '#fff', fillColor: STATUS_COLOR[b.status] || '#555', fillOpacity: 1 });
-}
-function personIcon(label, cls = '') {
-  const wrap = document.createElement('div'); wrap.className = 'person ' + cls;
-  const dot = document.createElement('span'); dot.className = 'dot';
-  const pulse = document.createElement('span'); pulse.className = 'pulse';
-  const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = label;
-  wrap.append(pulse, dot, tag);
-  return L.divIcon({ html: wrap, className: 'person-icon', iconSize: [18, 18], iconAnchor: [9, 9] });
-}
-// Glide a marker to its new position instead of jumping (like ride apps).
-function glide(marker, to, ms = 1200) {
-  const from = marker.getLatLng(); const t0 = performance.now();
-  if (fx.reduced()) return marker.setLatLng(to);
-  const step = (t) => {
-    const k = Math.min(1, (t - t0) / ms); const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-    marker.setLatLng([from.lat + (to[0] - from.lat) * e, from.lng + (to[1] - from.lng) * e]);
-    if (k < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
+function directionsLink(to) {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=${encodeURIComponent(`${to.lat},${to.lng}`)}`;
 }
 
-// Agent's own map: me + shops to visit, nearest one linked with a dashed line.
-function agentMap(el, shops) { whenMounted(el, () => drawAgentMap(el, shops)); }
-function drawAgentMap(el, shops) {
-  if (typeof L === 'undefined') return;
-  if (el._map) { el._map.remove(); el._map = null; }
+// Agent's own map: me + shops, road route + ETA to the nearest shop (like Ola/Rapido).
+function agentMap(el, shops) { whenMounted(el, () => drawAgentMap(el, shops).catch((e) => console.warn(e))); }
+async function drawAgentMap(el, shops) {
   const me = state.pos;
   const located = shops.filter((s) => s.lat != null);
   if (!me && !located.length) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
-  const map = baseMap(el, me ? [me.lat, me.lng] : [located[0].lat, located[0].lng], 15);
-  el._map = map;
+  const canvas = h('div', { class: 'map-canvas' }); const chip = h('div', { class: 'eta-chip hidden' });
+  el.replaceChildren(canvas, chip);
+  const map = await newMap(canvas, me ? [me.lat, me.lng] : [located[0].lat, located[0].lng], 15);
   const pts = [];
   for (const s of located) {
-    shopMarker(s).addTo(map).bindTooltip(s.name).on('click', () => document.getElementById('shop-' + s.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    map.addShop(s, { onClick: () => document.getElementById('shop-' + s.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) });
     pts.push([s.lat, s.lng]);
   }
   if (me) {
-    const meMarker = L.marker([me.lat, me.lng], { icon: personIcon('You', 'me'), zIndexOffset: 1000 }).addTo(map);
+    const meMarker = map.addPerson([me.lat, me.lng], 'You', 'me');
     pts.push([me.lat, me.lng]);
-    const nearest = located[0];
-    let line = nearest ? L.polyline([[me.lat, me.lng], [nearest.lat, nearest.lng]], { color: '#e2552b', weight: 3, dashArray: '6 8', className: 'route-dash' }).addTo(map) : null;
-    const off = tracker.subscribe((p) => { glide(meMarker, [p.lat, p.lng]); if (line && nearest) line.setLatLngs([[p.lat, p.lng], [nearest.lat, nearest.lng]]); });
-    onCleanup(off);
+    const target = located[0]; // list is sorted nearest first
+    let routedFrom = null; let routedAt = 0;
+    async function drawRoute(from) {
+      if (!target) return;
+      // Re-ask for a route only after moving 300 m or 1 minute — keeps Google costs low.
+      if (routedFrom && haversine(routedFrom, from) < 300 && Date.now() - routedAt < 60000) return;
+      routedFrom = from; routedAt = Date.now();
+      try {
+        const r = await map.route([from.lat, from.lng], [target.lat, target.lng]);
+        chip.replaceChildren(h('div', {}, h('strong', {}, r.minutes != null ? `🛵 ${r.minutes} min` : '📍'), ` · ${r.km.toFixed(1)} km${r.road ? '' : ' (straight line)'}`,
+          h('div', { class: 'small muted' }, `to ${target.name}`)),
+          h('a', { class: 'btn primary', href: directionsLink(target), target: '_blank', rel: 'noopener' }, 'Navigate'));
+        chip.classList.remove('hidden');
+      } catch (e) { console.warn('route', e); }
+    }
+    drawRoute(me);
+    onCleanup(tracker.subscribe((p) => { meMarker.setPosition([p.lat, p.lng]); drawRoute(p); }));
   }
-  if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30], maxZoom: 16 });
+  if (pts.length > 1) map.fit(pts, 16);
 }
 
 // ---------- owner: live map ----------
@@ -159,16 +148,20 @@ async function renderLive() {
   const mapEl = h('div', { class: 'map map-live' });
   const panel = h('div', { class: 'live-panel' });
   const feed = h('ul', { class: 'feed small' });
-  put(h('div', { class: 'live-head' }, h('h1', {}, 'Live map ', h('span', { class: 'live-badge' }, 'LIVE')),
+  const trafficBtn = mapkit.isGoogle() ? h('button', { type: 'button', class: 'mini traffic-btn', 'aria-pressed': 'false' }, '🚦 Traffic') : null;
+  put(h('div', { class: 'live-head' }, h('h1', {}, 'Live map ', h('span', { class: 'live-badge' }, 'LIVE'), trafficBtn),
     h('p', { class: 'small muted' }, 'Agents appear when they go on duty. Orange = to visit · Green = lead · Amber = call back · Grey = not interested.')),
   h('div', { class: 'live-grid' }, mapEl, h('div', {}, panel, h('h3', { class: 'feed-title' }, 'Activity'), feed)));
-
-  whenMounted(mapEl, () => startLiveMap(mapEl, panel, feed, data));
+  whenMounted(mapEl, () => startLiveMap(mapEl, panel, feed, data, trafficBtn).catch((e) => toast(e.message, true)));
 }
-function startLiveMap(mapEl, panel, feed, data) {
-  const map = baseMap(mapEl);
+async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
+  const map = await newMap(mapEl);
+  if (trafficBtn) trafficBtn.addEventListener('click', () => {
+    const on = trafficBtn.getAttribute('aria-pressed') !== 'true';
+    trafficBtn.setAttribute('aria-pressed', String(on)); map.setTraffic(on);
+  });
   const shopLayer = new Map();
-  for (const s of data.shops) shopLayer.set(s.id, shopMarker(s).addTo(map).bindTooltip(`${s.name} · ${s.area}`));
+  for (const s of data.shops) shopLayer.set(s.id, map.addShop(s, { title: `${s.name} · ${s.area}` }));
   const agents = new Map(); // agent_id → { marker, trail, info }
   const bounds = [];
 
@@ -177,8 +170,8 @@ function startLiveMap(mapEl, panel, feed, data) {
     if (!e) {
       const pos = a.last ? [a.last.lat, a.last.lng] : null;
       if (!pos) { agents.set(a.agent_id, { info: a }); return; }
-      const marker = L.marker(pos, { icon: personIcon(a.name.split(' ')[0]) }).addTo(map);
-      const trail = L.polyline(a.trail || [pos], { color: '#2b6de2', weight: 4, opacity: 0.7, className: 'trail' }).addTo(map);
+      const trail = map.addLine(a.trail?.length ? a.trail : [pos], { color: '#1a73e8', weight: 5 });
+      const marker = map.addPerson(pos, a.name.split(' ')[0]);
       e = { marker, trail, info: a }; agents.set(a.agent_id, e); bounds.push(pos);
     }
     e.info = { ...e.info, ...a };
@@ -187,7 +180,7 @@ function startLiveMap(mapEl, panel, feed, data) {
     const list = [...agents.values()].map((e) => e.info);
     panel.replaceChildren(h('h3', {}, `${list.length} on duty`),
       ...(list.length ? list.map((a) => h('button', { type: 'button', class: 'agent-row', onclick: () => {
-        const e = agents.get(a.agent_id); if (e?.marker) map.flyTo(e.marker.getLatLng(), 16, { duration: 1.2 });
+        const e = agents.get(a.agent_id); if (e?.marker) map.flyTo(e.marker.getPosition(), 16);
       } }, h('span', { class: 'live-dot' }), h('div', {}, h('strong', { text: a.name }),
         h('span', { class: 'small muted' }, ` ${a.agent_type || ''} · ${a.km ?? 0} km · ${a.visits ?? 0} visits · ${inr.format(a.earned || 0)}`),
         a.last ? h('div', { class: 'small muted' }, `seen ${ago(a.last.at)}${a.last.accuracy ? ` · ±${a.last.accuracy} m` : ''}`) : h('div', { class: 'small muted' }, 'waiting for GPS…'))))
@@ -198,8 +191,8 @@ function startLiveMap(mapEl, panel, feed, data) {
     while (feed.children.length > 30) feed.lastChild.remove();
   }
   data.agents.forEach(upsertAgent); drawPanel();
-  if (bounds.length) map.fitBounds([...bounds, ...data.shops.map((s) => [s.lat, s.lng])].slice(0, 500), { padding: [30, 30], maxZoom: 15 });
-  else if (data.shops.length) map.fitBounds(data.shops.map((s) => [s.lat, s.lng]), { padding: [30, 30], maxZoom: 15 });
+  const shopPts = data.shops.map((s) => [s.lat, s.lng]);
+  map.fit([...bounds, ...shopPts].slice(0, 500), 15);
 
   // Live updates over Server-Sent Events.
   const es = new EventSource('/api/live/stream');
@@ -212,11 +205,14 @@ function startLiveMap(mapEl, panel, feed, data) {
         const d = haversine(prev, p); const hours = Math.max((p.at - prev.at) / 3600000, 1 / 3600);
         if (d >= 10 && d / 1000 / hours <= 120) e.info.km = Math.round(((e.info.km || 0) + d / 1000) * 10) / 10;
       }
-      glide(e.marker, [p.lat, p.lng]); e.trail.addLatLng([p.lat, p.lng]); e.info.last = p; drawPanel();
+      e.marker.setPosition([p.lat, p.lng]); e.trail.addPoint([p.lat, p.lng]); e.info.last = p;
+    } else {
+      if (e) agents.delete(p.agent_id); // was waiting for its first GPS fix
+      upsertAgent({ ...(e?.info || {}), agent_id: p.agent_id, name: p.name, last: p, trail: [[p.lat, p.lng]] });
     }
-    else upsertAgent({ agent_id: p.agent_id, name: p.name, last: p, trail: [[p.lat, p.lng]] }), drawPanel();
+    drawPanel();
   });
-  es.addEventListener('duty', async (ev) => {
+  es.addEventListener('duty', (ev) => {
     const d = JSON.parse(ev.data);
     log(`${d.name} went ${d.on ? 'on' : 'off'} duty`);
     if (!d.on) { const e = agents.get(d.agent_id); if (e?.marker) { e.marker.remove(); e.trail.remove(); } agents.delete(d.agent_id); }
@@ -226,7 +222,7 @@ function startLiveMap(mapEl, panel, feed, data) {
     const b = JSON.parse(ev.data);
     const shop = data.shops.find((s) => s.id === b.business_id); const m = shopLayer.get(b.business_id);
     const status = b.outcome === 'interested' ? 'lead' : b.outcome === 'not_interested' ? 'not_interested' : 'visited';
-    if (m) { m.setStyle({ fillColor: STATUS_COLOR[status] }); const el = m.getElement(); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 2400); }
+    if (m) { m.setStatus(status); m.flash(); }
     const who = agents.get(b.agent_id)?.info.name || 'An agent';
     log(`${who} submitted ${shop ? shop.name : 'a visit'} — ${b.outcome.replace('_', ' ')}`);
     if (b.outcome === 'interested') toast(`🎉 New lead: ${shop ? shop.name : ''}`);

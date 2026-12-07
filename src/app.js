@@ -16,9 +16,23 @@ const DEFAULT_ATTRIBUTION = '&copy; OpenStreetMap contributors';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-function securityHeaders(tileOrigin) {
+// Google Maps needs its own domains (Google's published allowlist). They are only allowed when a Google key is configured.
+const GOOGLE_CSP = {
+  script: 'https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com blob:',
+  img: 'https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com',
+  connect: 'https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:',
+  style: "https://fonts.googleapis.com 'unsafe-inline'", font: 'https://fonts.gstatic.com', frame: '*.google.com', worker: 'blob:',
+};
+function securityHeaders(tileOrigin, google) {
+  const g = google ? GOOGLE_CSP : null;
+  const csp = [
+    "default-src 'self'", `img-src 'self' data: ${tileOrigin}${g ? ' ' + g.img : ''}`, `connect-src 'self'${g ? ' ' + g.connect : ''}`,
+    `style-src 'self'${g ? ' ' + g.style : ''}`, `script-src 'self'${g ? ' ' + g.script : ''}`,
+    ...(g ? [`font-src 'self' ${g.font}`, `frame-src ${g.frame}`, `worker-src ${g.worker}`] : []),
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'",
+  ].join('; ');
   return {
-  'Content-Security-Policy': `default-src 'self'; img-src 'self' data: ${tileOrigin}; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+  'Content-Security-Policy': csp,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
@@ -53,7 +67,11 @@ function createApp({ db, env = process.env, adapter } = {}) {
   setInterval(() => tracking.prune(), 6 * 3600000).unref();
   const tileUrl = env.MAP_TILE_URL || DEFAULT_TILES;
   const tileOrigin = new URL(tileUrl.replace(/\{s\}/, 'a').replace(/\{[^}]+\}/g, '0')).origin.replace('://a.', '://*.');
-  const SECURITY_HEADERS = securityHeaders(tileOrigin);
+  // Google Maps browser key: a SECRET in the server environment, never in code. Browsers must receive it to draw the map,
+  // so restrict it in Google Cloud to your website's address and to the Maps JavaScript + Directions APIs.
+  const googleKey = /^[A-Za-z0-9_-]{20,60}$/.test(env.GOOGLE_MAPS_API_KEY || '') ? env.GOOGLE_MAPS_API_KEY : null;
+  if (env.GOOGLE_MAPS_API_KEY && !googleKey) console.warn('[maps] GOOGLE_MAPS_API_KEY looks malformed — using the free map instead');
+  const SECURITY_HEADERS = securityHeaders(tileOrigin, Boolean(googleKey));
 
   const userById = (id) => db.prepare('SELECT id, name, phone, role, agent_type, city, active FROM users WHERE id = ?').get(id);
   const isStaff = (u) => u.role === 'owner' || u.role === 'admin';
@@ -83,7 +101,9 @@ function createApp({ db, env = process.env, adapter } = {}) {
   route('GET', /^\/api\/me$/, ['owner', 'admin', 'agent'], ({ user }) => ({ user }));
   route('GET', /^\/api\/catalog$/, ['owner', 'admin', 'agent'], () => ({
     currency: catalog.CURRENCY, locale: catalog.LOCALE, budgetBands: catalog.BUDGET_BANDS, packages: catalog.PACKAGES,
-    map: { tiles: tileUrl, attribution: env.MAP_ATTRIBUTION || DEFAULT_ATTRIBUTION },
+    map: googleKey
+      ? { provider: 'google', key: googleKey, mapId: env.GOOGLE_MAP_ID || 'DEMO_MAP_ID' }
+      : { provider: 'leaflet', tiles: tileUrl, attribution: env.MAP_ATTRIBUTION || DEFAULT_ATTRIBUTION },
   }));
 
   // ----- admin: businesses -----

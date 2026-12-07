@@ -55,6 +55,21 @@ with a written **summary for the owner**. **No real message is ever sent until t
 - ⚠ It's a website, not an installed app: phones pause websites in the background, so agents should keep the page
   open while riding (the app asks the phone to keep the screen on). True background tracking needs an Android app — a possible next step.
 
+### Google Maps
+
+Set the secret `GOOGLE_MAPS_API_KEY` and every map becomes a real Google Map:
+- **Agent:** road route to the nearest shop with an Ola-style chip — "🛵 8 min · 2.1 km to Glow Salon" — and a **Navigate** button that opens Google Maps turn-by-turn (two-wheeler mode).
+- **Owner:** live agents on Google Maps with a **🚦 Traffic** toggle.
+
+Setup (≈10 minutes, needs a Google Cloud account with billing on):
+1. Google Cloud Console → create a project → enable **Maps JavaScript API** and **Directions API**.
+2. Credentials → create an API key → restrict it to your website address (HTTP referrers) and to those two APIs.
+3. Put it in your host's **secret** settings as `GOOGLE_MAPS_API_KEY` (never in code or chat). Restart.
+
+Cost: Google gives a monthly free allowance per API; beyond it each map load / route is charged. Routes are only
+re-requested after the agent moves 300 m, to keep this low. Without a key the app uses a free OpenStreetMap map automatically.
+The key is sent only to logged-in users, but it is a browser key — that's why the website restriction in step 2 matters.
+
 ## Agent pay (petrol + time + results)
 
 Calculated automatically for every visit and frozen at that moment (settings changes only affect new visits):

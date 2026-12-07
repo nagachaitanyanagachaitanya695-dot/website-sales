@@ -121,3 +121,27 @@ test('live tracking → paid visit → commission on Won → payout; join reques
   assert.equal((await owner('GET', '/api/live')).data.agents.length, 0);
 });
 
+
+test('Google Maps: key only for logged-in users, CSP opens Google only when configured', async (t) => {
+  const make = async (extra) => {
+    const db = openDb(':memory:'); ensureOwner(db, ENV, () => {});
+    const server = http.createServer(createApp({ db, env: { ...ENV, ...extra } }));
+    await new Promise((r) => server.listen(0, r)); t.after(() => server.close());
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const key = 'AIzaFAKEKEYfortests_1234567890abc';
+  const g = await make({ GOOGLE_MAPS_API_KEY: key });
+  assert.equal((await fetch(g + '/api/catalog')).status, 401, 'key not given to strangers');
+  const login = await fetch(g + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '9000000001', pin: '1234' }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const cat = await (await fetch(g + '/api/catalog', { headers: { cookie } })).json();
+  assert.deepEqual(cat.map, { provider: 'google', key, mapId: 'DEMO_MAP_ID' });
+  const csp = (await fetch(g + '/')).headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self' https:\/\/\*\.googleapis\.com/);
+  assert.ok(!(await (await fetch(g + '/')).text()).includes(key), 'key is not in the page source');
+
+  const plain = await make({});
+  const csp2 = (await fetch(plain + '/')).headers.get('content-security-policy');
+  assert.ok(!csp2.includes('googleapis'), 'no Google domains without a key');
+  assert.match(csp2, /script-src 'self';/);
+});

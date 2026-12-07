@@ -13,7 +13,7 @@ function distanceMeters(lat1, lng1, lat2, lng2) {
 
 // Google Maps directions link. Works without any API key; opens the Maps app on phones.
 function directionsUrl(biz) {
-  const base = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=';
+  const base = 'https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=';
   if (biz.lat != null && biz.lng != null) return base + encodeURIComponent(`${biz.lat},${biz.lng}`);
   const q = [biz.name, biz.address, biz.area, biz.city, 'India'].filter(Boolean).join(', ');
   return base + encodeURIComponent(q);
