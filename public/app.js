@@ -25,7 +25,7 @@ async function api(path, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !['/api/login', '/api/me'].includes(path)) { state.user = null; render(); }
-  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
   return data;
 }
 let toastTimer;
@@ -55,10 +55,17 @@ function getPosition() {
 
 // ---------- navigation ----------
 const TABS = {
-  agent: [['nearby', 'tab_nearby'], ['mine', 'tab_my_visits']],
-  admin: [['businesses', 'tab_businesses'], ['team', 'tab_team'], ['bookings', 'tab_bookings'], ['nearby', 'tab_nearby']],
-  owner: [['bookings', 'tab_bookings'], ['approvals', 'tab_approvals'], ['businesses', 'tab_businesses'], ['team', 'tab_team'], ['nearby', 'tab_nearby']],
+  agent: [['nearby', 'tab_nearby'], ['earnings', 'tab_earnings'], ['mine', 'tab_my_visits']],
+  admin: [['live', 'tab_live'], ['businesses', 'tab_businesses'], ['team', 'tab_team'], ['bookings', 'tab_bookings'], ['nearby', 'tab_nearby']],
+  owner: [['live', 'tab_live'], ['bookings', 'tab_bookings'], ['approvals', 'tab_approvals'], ['payouts', 'tab_payouts'],
+    ['team', 'tab_team'], ['businesses', 'tab_businesses'], ['settings', 'tab_settings']],
 };
+const VIEWS = {};       // name → render function; map.js and money.js add theirs
+const PUBLIC_VIEWS = {}; // views for people who are not logged in (join page)
+const cleanups = [];    // run before every re-render (close live streams, remove maps)
+function onCleanup(fn) { cleanups.push(fn); }
+let mountedQueue = [];  // work that needs the page on screen (maps measure their size)
+function whenMounted(el, fn) { if (el.isConnected) fn(); else mountedQueue.push(() => { if (el.isConnected) fn(); }); }
 function route() { const [name, arg] = location.hash.replace(/^#\/?/, '').split('/'); return { name, arg }; }
 function go(path) { location.hash = '#/' + path; }
 
@@ -66,10 +73,17 @@ async function render() {
   const tabs = document.getElementById('tabs');
   const logout = document.getElementById('logout');
   const gen = ++renderGen;
+  while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
   view = document.createElement('div');
-  const mount = () => { if (gen === renderGen) { mountPoint.replaceChildren(view); mountPoint.focus({ preventScroll: true }); } };
-  if (!state.user) { tabs.replaceChildren(); }
-  if (!state.user) { logout.classList.add('hidden'); renderLogin(); return mount(); }
+  view.className = 'view-enter';
+  mountedQueue = [];
+  const mount = () => { if (gen === renderGen) { mountPoint.replaceChildren(view); mountPoint.focus({ preventScroll: true }); fx.enhance(view); const q = mountedQueue; mountedQueue = []; q.forEach((fn) => fn()); } };
+  if (!state.user) {
+    tabs.replaceChildren(); logout.classList.add('hidden');
+    const { name } = route();
+    if (PUBLIC_VIEWS[name]) await PUBLIC_VIEWS[name](); else renderLogin();
+    return mount();
+  }
   logout.classList.remove('hidden');
   if (!state.catalog) state.catalog = await api('/api/catalog');
   const myTabs = TABS[state.user.role];
@@ -78,9 +92,7 @@ async function render() {
   if (gen !== renderGen) return;
   tabs.replaceChildren();
   for (const [k, label] of myTabs) tabs.append(h('a', { href: '#/' + k, class: k === name ? 'active' : null }, t(label)));
-  const views = { nearby: renderNearby, visit: renderVisit, mine: renderMine, bookings: renderBookings,
-    approvals: renderApprovals, businesses: renderBusinesses, team: renderTeam };
-  try { await views[name](arg); } catch (err) { put(h('p', { class: 'error' }, err.message)); }
+  try { await VIEWS[name](arg); } catch (err) { put(h('p', { class: 'error' }, err.message)); }
   mount();
 }
 window.addEventListener('hashchange', render);
@@ -90,14 +102,25 @@ document.getElementById('logout').addEventListener('click', guard(async () => { 
 function renderLogin() {
   const form = h('form', { class: 'card narrow', onsubmit: guard(async (e) => {
     const { user } = await api('/api/login', { method: 'POST', body: formData(e.target) });
-    state.user = user; const target = '#/' + TABS[user.role][0][0];
+    state.user = user; if (user.role === 'agent') await tracker.resume();
+    const target = '#/' + TABS[user.role][0][0];
     if (location.hash === target) render(); else location.hash = target;
   }) },
-  h('h1', { text: t('login_title') }),
+  h('h2', { text: t('login_title') }),
   field(t('mobile'), h('input', { name: 'phone', type: 'tel', inputmode: 'numeric', autocomplete: 'username', placeholder: '98XXXXXXXX', required: true })),
   field(t('pin'), h('input', { name: 'pin', type: 'password', inputmode: 'numeric', autocomplete: 'current-password', pattern: '\\d{4,8}', required: true })),
-  h('button', { class: 'primary', type: 'submit' }, t('login')));
-  put(form);
+  h('button', { class: 'primary', type: 'submit' }, t('login')),
+  h('p', { class: 'small muted center' }, 'Want to work with us? ', h('a', { href: '#/join' }, 'Apply as a field partner →')));
+  put(h('section', { class: 'landing' },
+    h('div', { class: 'hero' },
+      h('h1', { class: 'hero-title' }, 'Bring every local shop ', h('span', { class: 'grad' }, 'online.')),
+      h('p', { class: 'muted' }, 'Websites, WhatsApp bots and call answering for India\'s neighbourhood businesses — sold door to door by our field partners.'),
+      fx.cube([
+        ['🌐', 'Website', 'from ₹9,999'], ['💬', 'WhatsApp Bot', 'from ₹4,999'], ['📞', 'Call Answering', 'from ₹2,999'],
+        ['🛵', 'Field partners', 'paid per km'], ['📍', 'Live tracking', 'like Rapido'], ['✅', 'You approve', 'every message'],
+      ]),
+      h('p', { class: 'small muted center' }, 'Drag the cube ↻')),
+    form));
 }
 
 // ---------- field agent: nearby ----------
@@ -124,6 +147,8 @@ async function renderNearby() {
     note.textContent = state.pos ? '' : t('no_location');
     const { businesses } = await api('/api/nearby?' + q);
     list.replaceChildren(...(businesses.length ? businesses.map(shopCard) : [h('p', { class: 'muted' }, t('no_shops'))]));
+    fx.enhance(list);
+    agentMap(mapBox, businesses);
   }
   const locBtn = h('button', { type: 'button', onclick: guard(async () => {
     state.pos = await getPosition();
@@ -131,13 +156,14 @@ async function renderNearby() {
     await load();
   }) }, '📍 ' + t('use_location'));
 
-  put(h('section', {}, h('h1', { text: t('nearby_title') }),
+  const mapBox = h('div', { class: 'map map-agent' });
+  put(h('section', {}, state.user.role === 'agent' ? await dutyCard() : null, h('h1', { text: t('nearby_title') }), mapBox,
     h('div', { class: 'toolbar' }, locBtn, field(t('radius'), radiusSel), field('City', citySel), field('Area', areaSel)), note, list));
   if (!state.pos) state.pos = await getPosition();
   await load();
 }
 function shopCard(b) {
-  return h('article', { class: 'card shop' },
+  return h('article', { class: 'card shop tilt', id: 'shop-' + b.id },
     h('div', { class: 'shop-head' }, h('h3', { text: b.name }), b.distance_m != null ? h('span', { class: 'pill' }, `${km(b.distance_m)} ${t('away')}`) : null),
     h('p', { class: 'muted' }, [b.category, `${b.area}, ${b.city}`].filter(Boolean).join(' · ')),
     b.address ? h('p', { class: 'small' }, b.address) : null,
@@ -155,7 +181,7 @@ async function renderVisit(id) {
   const bandBox = h('div', { class: 'choices' }, cat.budgetBands.map((band) =>
     h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'budget_band', value: band.key, onchange: refreshFit }), h('span', { text: band.label }))));
   const pkgBox = h('div', { class: 'packages' }, cat.packages.map((p) =>
-    h('label', { class: 'choice package' },
+    h('label', { class: 'choice package tilt' },
       h('input', { type: 'radio', name: 'package_key', value: p.key }),
       h('div', {}, h('strong', { text: p.name }), h('div', { class: 'price' }, `${inr.format(p.setup)} setup + ${inr.format(p.monthly)}/month`),
         h('p', { class: 'small' }, p.pitch), h('ul', { class: 'small' }, p.includes.map((i) => h('li', { text: i }))),
@@ -175,8 +201,10 @@ async function renderVisit(id) {
   async function submit(outcome) {
     const data = formData(form);
     const pos = await getPosition();
-    await api('/api/bookings', { method: 'POST', body: { ...data, business_id: b.id, outcome, lat: pos?.lat, lng: pos?.lng } });
-    toast(t('submitted')); go('mine');
+    const { booking } = await api('/api/bookings', { method: 'POST', body: { ...data, business_id: b.id, outcome, lat: pos?.lat, lng: pos?.lng } });
+    if (outcome === 'interested') fx.confetti();
+    const earned = booking.pay_total ? ` You earned ${inr.format(booking.pay_total)} for this visit.` : booking.pay_note ? ` (${booking.pay_note})` : '';
+    toast(t('submitted') + earned, !booking.pay_total && Boolean(booking.pay_note)); go(state.user.role === 'agent' ? 'earnings' : 'mine');
   }
   const form = h('form', { class: 'visit', onsubmit: guard(() => submit('interested')) },
     h('fieldset', {}, h('legend', { text: t('q1') }), bandBox, field(t('q1_amount'), amount)),
@@ -213,6 +241,10 @@ function bookingCard(k, editable) {
     h('div', { class: 'shop-head' }, h('h3', { text: k.business_name }), h('span', { class: 'pill ' + k.outcome }, k.outcome.replace('_', ' '))),
     h('p', { class: 'muted small' }, `${k.area}, ${k.city} · ${when(k.created_at)}${k.agent_name ? ` · ${k.agent_name} (${k.agent_type || 'staff'})` : ''}`),
     h('pre', { class: 'summary', text: k.summary }),
+    k.agent_type && (k.pay_total || k.pay_commission || k.pay_note) ? h('p', { class: 'small pay-line' },
+      `Agent pay: ${inr.format((k.pay_total || 0) + (k.pay_commission || 0))}`,
+      k.travel_km ? ` · ${k.travel_km} km, ${k.travel_minutes} min` : '', k.pay_commission ? ` · incl. ${inr.format(k.pay_commission)} commission` : '',
+      k.pay_note ? h('span', { class: 'pill warn' }, k.pay_note) : null) : null,
     statusSel ? field('Status', statusSel) : h('span', { class: 'pill' }, k.status));
 }
 async function renderBookings() {
@@ -225,6 +257,7 @@ async function renderBookings() {
   put(h('h1', { text: 'Booking summaries' }),
     h('div', { class: 'stats' }, stat(s.visits_today, 'Visits today'), stat(s.leads_total, 'Leads'), stat(s.won, 'Won'),
       stat(s.to_visit, 'Shops to visit'), stat(inr.format(s.open_pipeline_inr_year1), 'Open pipeline (yr 1)'),
+      h('a', { href: '#/live', class: 'stat link' }, h('strong', { text: String(s.agents_on_duty) }), h('span', { text: 'Agents on duty' })),
       state.user.role === 'owner' ? h('a', { href: '#/approvals', class: 'stat link' }, h('strong', { text: String(s.pending_messages) }), h('span', { text: 'Need approval' })) : null),
     h('p', { class: 'small muted' }, s.by_package.map((p) => `${pkgName(p.package_key)}: ${p.n}`).join(' · ') || ''),
     h('div', { class: 'toolbar' }, select('range', [['all', 'All time'], ['today', 'Today'], ['week', 'Last 7 days']], range, { onchange: (e) => load(e.target.value) })),
@@ -335,15 +368,16 @@ async function renderTeam() {
   h('button', { class: 'primary', type: 'submit' }, 'Add'));
   const rows = users.map((u) => h('article', { class: 'card row' },
     h('div', {}, h('strong', { text: u.name }), h('p', { class: 'small muted' },
-      `+91 ${u.phone} · ${u.role}${u.agent_type ? ' · ' + u.agent_type : ''}${u.city ? ' · ' + u.city : ''} · ${u.visits} visits, ${u.leads} leads`)),
+      `+91 ${u.phone} · ${u.role}${u.agent_type ? ' · ' + u.agent_type : ''}${u.city ? ' · ' + u.city : ''} · ${u.visits} visits, ${u.leads} leads, ${u.won} won`
+      + (u.conversion != null ? ` · ${u.conversion}% close rate` : '') + (u.role === 'agent' ? ` · earned ${inr.format(u.earned)}` : '')),
+      u.on_duty ? h('span', { class: 'pill live-dot' }, 'On duty') : null,
+      u.flagged ? h('span', { class: 'pill warn' }, 'Low close rate — review') : null),
     u.role === 'owner' || (u.role === 'admin' && state.user.role !== 'owner') ? h('span') :
       h('button', { type: 'button', onclick: guard(async () => { await api('/api/users/' + u.id, { method: 'PATCH', body: { active: !u.active } }); render(); }) },
         u.active ? 'Deactivate' : 'Activate')));
-  put(h('h1', { text: 'Field team' }), form, h('div', { class: 'list' }, rows));
+  put(h('h1', { text: 'Field team' }), await applicationsPanel(), form, h('div', { class: 'list' }, rows));
 }
 
-// ---------- boot ----------
-(async () => {
-  try { state.user = (await api('/api/me')).user; } catch { state.user = null; }
-  render();
-})();
+Object.assign(VIEWS, { nearby: renderNearby, visit: renderVisit, mine: renderMine, bookings: renderBookings,
+  approvals: renderApprovals, businesses: renderBusinesses, team: renderTeam });
+// Boot happens in boot.js, after map.js and money.js have registered their views.

@@ -4,7 +4,8 @@ const STRINGS = {
   en: {
     login_title: 'Log in', mobile: 'Mobile number', pin: 'PIN', login: 'Log in',
     tab_nearby: 'Nearby', tab_my_visits: 'My visits', tab_bookings: 'Bookings', tab_approvals: 'Approvals',
-    tab_businesses: 'Businesses', tab_team: 'Team',
+    tab_businesses: 'Businesses', tab_team: 'Team', tab_live: 'Live map', tab_earnings: 'Earnings',
+    tab_payouts: 'Payouts', tab_settings: 'Settings',
     nearby_title: 'Shops to visit', use_location: 'Use my location', radius: 'Within',
     no_location: 'Location is off — showing shops in your city. Turn on location to sort by distance.',
     no_shops: 'No shops to visit here yet. Ask your admin to add businesses for your area.',

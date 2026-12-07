@@ -6,18 +6,27 @@ const catalog = require('./catalog');
 const { distanceMeters, directionsUrl, parseLatLng } = require('./geo');
 const { buildSummary } = require('./summary');
 const { makeOutbox, pickAdapter } = require('./messaging');
+const { makeSettings, costPerKm } = require('./settings');
+const { computeVisitPay, commissionFor, trailKm } = require('./pay');
+const { makeTracking } = require('./tracking');
+
+const DEFAULT_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const DEFAULT_ATTRIBUTION = '&copy; OpenStreetMap contributors';
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const SECURITY_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+function securityHeaders(tileOrigin) {
+  return {
+  'Content-Security-Policy': `default-src 'self'; img-src 'self' data: ${tileOrigin}; connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
-};
+  };
+}
 const MAX_BODY = 64 * 1024;
 
+const STREAMING = Symbol('streaming');
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (msg) => new HttpError(400, msg);
 
@@ -37,6 +46,14 @@ function createApp({ db, env = process.env, adapter } = {}) {
   const outbox = makeOutbox(db, adapter || pickAdapter(env));
   const ownerWhatsApp = normalizePhone(env.OWNER_WHATSAPP);
   const loginFails = new Map();
+  const applyHits = new Map();
+  const settings = makeSettings(db);
+  const tracking = makeTracking(db);
+  tracking.prune();
+  setInterval(() => tracking.prune(), 6 * 3600000).unref();
+  const tileUrl = env.MAP_TILE_URL || DEFAULT_TILES;
+  const tileOrigin = new URL(tileUrl.replace(/\{s\}/, 'a').replace(/\{[^}]+\}/g, '0')).origin.replace('://a.', '://*.');
+  const SECURITY_HEADERS = securityHeaders(tileOrigin);
 
   const userById = (id) => db.prepare('SELECT id, name, phone, role, agent_type, city, active FROM users WHERE id = ?').get(id);
   const isStaff = (u) => u.role === 'owner' || u.role === 'admin';
@@ -66,6 +83,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
   route('GET', /^\/api\/me$/, ['owner', 'admin', 'agent'], ({ user }) => ({ user }));
   route('GET', /^\/api\/catalog$/, ['owner', 'admin', 'agent'], () => ({
     currency: catalog.CURRENCY, locale: catalog.LOCALE, budgetBands: catalog.BUDGET_BANDS, packages: catalog.PACKAGES,
+    map: { tiles: tileUrl, attribution: env.MAP_ATTRIBUTION || DEFAULT_ATTRIBUTION },
   }));
 
   // ----- admin: businesses -----
@@ -155,8 +173,15 @@ function createApp({ db, env = process.env, adapter } = {}) {
   route('GET', /^\/api\/users$/, ['owner', 'admin'], () => ({
     users: db.prepare(`SELECT u.id, u.name, u.phone, u.role, u.agent_type, u.city, u.active, u.created_at,
       (SELECT COUNT(*) FROM bookings k WHERE k.agent_id = u.id) AS visits,
-      (SELECT COUNT(*) FROM bookings k WHERE k.agent_id = u.id AND k.outcome = 'interested') AS leads
-      FROM users u ORDER BY u.role, u.name`).all(),
+      (SELECT COUNT(*) FROM bookings k WHERE k.agent_id = u.id AND k.outcome = 'interested') AS leads,
+      (SELECT COUNT(*) FROM bookings k WHERE k.agent_id = u.id AND k.status = 'won') AS won,
+      (SELECT COALESCE(SUM(pay_total + pay_commission), 0) FROM bookings k WHERE k.agent_id = u.id) AS earned,
+      EXISTS (SELECT 1 FROM duty_sessions d WHERE d.agent_id = u.id AND d.ended_at IS NULL) AS on_duty
+      FROM users u ORDER BY u.role, u.name`).all().map((u) => {
+      const s = settings.get();
+      const conversion = u.visits ? Math.round((u.won / u.visits) * 100) : null;
+      return { ...u, conversion, flagged: u.role === 'agent' && u.visits >= 20 && conversion < s.min_conversion_pct };
+    }),
   }));
 
   route('POST', /^\/api\/users$/, ['owner', 'admin'], ({ body, user }) => {
@@ -248,14 +273,26 @@ function createApp({ db, env = process.env, adapter } = {}) {
       ? distanceMeters(k.agent_lat, k.agent_lng, business.lat, business.lng) : null;
     const agent = userById(user.id);
     const summary = buildSummary({ booking: k, business, agent });
+    // Agent pay for this visit: petrol per km + time + visit fee (+ lead bonus). Only if they were at the shop.
+    const session = tracking.activeSession(user.id);
+    const anchor = session ? tracking.anchorFor(user.id, session) : null;
+    const pay = user.role === 'agent' ? computeVisitPay({
+      settings: settings.get(), agent, onDuty: Boolean(session), anchor, now: Date.now(),
+      trail: session && anchor ? tracking.points(session.id, anchor.at) : [],
+      here: k.agent_lat !== null && k.agent_lng !== null ? { lat: k.agent_lat, lng: k.agent_lng } : null,
+      distanceFromShopM: k.distance_m, outcome, contactPhone: k.contact_phone,
+    }) : { at_shop: null, travel_km: null, travel_minutes: null, pay_travel: 0, pay_time: 0, pay_visit: 0, pay_bonus: 0, pay_total: 0, pay_note: null };
 
     db.exec('BEGIN');
     let bookingId;
     try {
       const r = db.prepare(`INSERT INTO bookings (business_id, agent_id, outcome, budget_band, budget_amount, package_key, contact_name,
-        contact_phone, notes, follow_up_date, agent_lat, agent_lng, distance_m, summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(business.id, user.id, k.outcome, k.budget_band, k.budget_amount,
-        k.package_key, k.contact_name, k.contact_phone, k.notes, k.follow_up_date, k.agent_lat, k.agent_lng, k.distance_m, summary);
+        contact_phone, notes, follow_up_date, agent_lat, agent_lng, distance_m, summary, session_id, travel_km, travel_minutes, at_shop,
+        pay_travel, pay_time, pay_visit, pay_bonus, pay_total, pay_note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(business.id, user.id, k.outcome, k.budget_band, k.budget_amount,
+        k.package_key, k.contact_name, k.contact_phone, k.notes, k.follow_up_date, k.agent_lat, k.agent_lng, k.distance_m, summary,
+        session?.id ?? null, pay.travel_km, pay.travel_minutes, pay.at_shop, pay.pay_travel, pay.pay_time, pay.pay_visit, pay.pay_bonus,
+        pay.pay_total, pay.pay_note);
       bookingId = Number(r.lastInsertRowid);
       const newStatus = outcome === 'interested' ? 'lead' : outcome === 'not_interested' ? 'not_interested' : 'visited';
       db.prepare('UPDATE businesses SET status = ? WHERE id = ?').run(newStatus, business.id);
@@ -271,6 +308,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
       }
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
+    tracking.broadcast('booking', { agent_id: user.id, business_id: business.id, outcome, lat: business.lat, lng: business.lng });
     return { booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId) };
   });
 
@@ -294,9 +332,114 @@ function createApp({ db, env = process.env, adapter } = {}) {
 
   route('PATCH', /^\/api\/bookings\/(\d+)$/, ['owner', 'admin'], ({ body, params }) => {
     if (!['new', 'contacted', 'won', 'lost'].includes(body.status)) throw bad('Unknown status');
-    const r = db.prepare('UPDATE bookings SET status = ? WHERE id = ?').run(body.status, Number(params[0]));
-    if (!r.changes) throw new HttpError(404, 'Booking not found');
+    const k = db.prepare(`SELECT k.*, u.role AS agent_role FROM bookings k JOIN users u ON u.id = k.agent_id WHERE k.id = ?`).get(Number(params[0]));
+    if (!k) throw new HttpError(404, 'Booking not found');
+    // Commission is earned when the agent's shop actually agrees (you mark it Won). Frozen once paid out.
+    let commission = k.pay_commission;
+    if (!k.paid_at && k.agent_role === 'agent') commission = body.status === 'won' ? commissionFor(settings.get(), catalog.getPackage(k.package_key)) : 0;
+    db.prepare('UPDATE bookings SET status = ?, pay_commission = ? WHERE id = ?').run(body.status, commission, k.id);
+    return { booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(k.id) };
+  });
+
+  // Owner can set the visit pay by hand, e.g. for a genuine visit where GPS failed.
+  route('POST', /^\/api\/bookings\/(\d+)\/pay$/, ['owner'], ({ body, params }) => {
+    const amount = num(body.amount);
+    if (amount === null || amount < 0 || amount > 100000) throw bad('Enter an amount in ₹');
+    const r = db.prepare(`UPDATE bookings SET pay_total = ?, pay_note = 'Set by owner' WHERE id = ? AND paid_at IS NULL`).run(Math.round(amount), Number(params[0]));
+    if (!r.changes) throw new HttpError(409, 'Booking not found or already paid out');
     return { booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(params[0])) };
+  });
+
+  // ----- live tracking -----
+  route('GET', /^\/api\/duty$/, ['owner', 'admin', 'agent'], ({ user }) => {
+    const session = tracking.activeSession(user.id);
+    const today = db.prepare(`SELECT COUNT(*) AS visits, COALESCE(SUM(pay_total + pay_commission), 0) AS earned, COALESCE(SUM(travel_km), 0) AS km
+      FROM bookings WHERE agent_id = ? AND date(created_at, '+330 minutes') = date('now', '+330 minutes')`).get(user.id);
+    const sessionKm = session ? Math.round(trailKm(tracking.points(session.id)) * 10) / 10 : 0;
+    return { on_duty: Boolean(session), session: session || null, session_km: sessionKm, today, cost_per_km: Math.round(costPerKm(settings.get()) * 100) / 100 };
+  });
+  route('POST', /^\/api\/duty\/start$/, ['agent'], ({ body, user }) => {
+    const lat = num(body.lat); const lng = num(body.lng);
+    return { session: tracking.startDuty(user, lat !== null && lng !== null ? { lat, lng, accuracy: num(body.accuracy) } : null) };
+  });
+  route('POST', /^\/api\/duty\/stop$/, ['agent'], ({ user }) => ({ session: tracking.stopDuty(user) }));
+  route('POST', /^\/api\/location$/, ['agent'], ({ body, user }) => tracking.addPoints(user, Array.isArray(body.points) ? body.points : [body]));
+  route('GET', /^\/api\/live$/, ['owner', 'admin'], () => ({
+    agents: tracking.liveSnapshot(),
+    shops: db.prepare('SELECT id, name, area, city, status, lat, lng, assigned_to FROM businesses WHERE lat IS NOT NULL LIMIT 3000').all(),
+  }));
+  route('GET', /^\/api\/live\/stream$/, ['owner', 'admin'], ({ res }) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 5000\n\n');
+    tracking.subscribe(res);
+    return STREAMING;
+  });
+
+  // ----- earnings & payouts -----
+  route('GET', /^\/api\/earnings$/, ['owner', 'admin', 'agent'], ({ user, query }) => {
+    const agentId = user.role === 'agent' ? user.id : num(query.get('agent_id'));
+    const rows = db.prepare(`SELECT k.id, k.created_at, k.outcome, k.status, k.package_key, k.travel_km, k.travel_minutes, k.at_shop,
+      k.pay_travel, k.pay_time, k.pay_visit, k.pay_bonus, k.pay_commission, k.pay_total, k.pay_note, k.paid_at, k.agent_id,
+      b.name AS business_name, b.area, u.name AS agent_name, u.agent_type
+      FROM bookings k JOIN businesses b ON b.id = k.business_id JOIN users u ON u.id = k.agent_id
+      WHERE u.role = 'agent' ${agentId ? 'AND k.agent_id = ?' : ''} ORDER BY k.id DESC LIMIT 300`).all(...(agentId ? [agentId] : []));
+    const totals = db.prepare(`SELECT u.id AS agent_id, u.name, u.agent_type, COUNT(k.id) AS visits,
+      COALESCE(SUM(CASE WHEN k.paid_at IS NULL THEN k.pay_total + k.pay_commission END), 0) AS unpaid,
+      COALESCE(SUM(CASE WHEN k.paid_at IS NOT NULL THEN k.pay_total + k.pay_commission END), 0) AS paid,
+      COALESCE(SUM(k.travel_km), 0) AS km, SUM(k.at_shop = 0) AS needs_review
+      FROM users u LEFT JOIN bookings k ON k.agent_id = u.id WHERE u.role = 'agent' ${agentId ? 'AND u.id = ?' : ''}
+      GROUP BY u.id ORDER BY unpaid DESC`).all(...(agentId ? [agentId] : []));
+    const s = settings.get();
+    return { rows, totals, rates: { cost_per_km: Math.round(costPerKm(s) * 100) / 100, time_rate_per_hour: s.time_rate_per_hour,
+      visit_fee: s.visit_fee, lead_bonus: s.lead_bonus, commission_pct: s.commission_pct, verify_radius_m: s.verify_radius_m } };
+  });
+  route('POST', /^\/api\/earnings\/mark-paid$/, ['owner'], ({ body }) => {
+    const agentId = num(body.agent_id); if (!agentId) throw bad('Pick an agent');
+    const total = db.prepare(`SELECT COALESCE(SUM(pay_total + pay_commission), 0) AS n FROM bookings WHERE agent_id = ? AND paid_at IS NULL`).get(agentId).n;
+    db.prepare(`UPDATE bookings SET paid_at = datetime('now') WHERE agent_id = ? AND paid_at IS NULL`).run(agentId);
+    return { paid: total };
+  });
+
+  // ----- settings (owner) -----
+  route('GET', /^\/api\/settings$/, ['owner', 'admin'], () => ({ settings: settings.get(), cost_per_km: costPerKm(settings.get()) }));
+  route('PUT', /^\/api\/settings$/, ['owner'], ({ body }) => { const s2 = settings.update(body); return { settings: s2, cost_per_km: costPerKm(s2) }; });
+
+  // Public: what a field partner earns (shown on the Join page calculator).
+  route('GET', /^\/api\/public\/rates$/, null, () => {
+    const s = settings.get();
+    return { cost_per_km: Math.round(costPerKm(s) * 100) / 100, time_rate_per_hour: s.time_rate_per_hour, visit_fee: s.visit_fee,
+      lead_bonus: s.lead_bonus, commission_pct: s.commission_pct, packages: catalog.PACKAGES.map((p) => ({ name: p.name, setup: p.setup })) };
+  });
+
+  // ----- join requests: only people you approve become agents -----
+  route('POST', /^\/api\/apply$/, null, ({ body, req }) => {
+    const ip = req.socket.remoteAddress || 'x'; const now = Date.now();
+    const hits = (applyHits.get(ip) || []).filter((t) => t > now - 3600000);
+    if (hits.length >= 5) throw new HttpError(429, 'Too many applications from this network. Try later.');
+    applyHits.set(ip, [...hits, now]);
+    const phone = normalizePhone(body.phone); const name = str(body.name, 80);
+    if (!name || !phone) throw bad('Name and a valid 10-digit mobile number are required');
+    if (db.prepare('SELECT id FROM users WHERE phone = ?').get(phone)) throw new HttpError(409, 'This number already has an account. Log in instead.');
+    if (db.prepare(`SELECT id FROM applications WHERE phone = ? AND status = 'pending'`).get(phone)) return { ok: true };
+    db.prepare(`INSERT INTO applications (name, phone, city, area, vehicle, experience, pitch) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(name, phone, str(body.city, 60), str(body.area, 80), str(body.vehicle, 30), str(body.experience, 300), str(body.pitch, 600));
+    return { ok: true };
+  });
+  route('GET', /^\/api\/applications$/, ['owner', 'admin'], () => ({
+    applications: db.prepare(`SELECT * FROM applications ORDER BY status = 'pending' DESC, id DESC LIMIT 200`).all(),
+  }));
+  route('POST', /^\/api\/applications\/(\d+)\/(approve|reject)$/, ['owner'], ({ params, body, user }) => {
+    const a = db.prepare(`SELECT * FROM applications WHERE id = ? AND status = 'pending'`).get(Number(params[0]));
+    if (!a) throw new HttpError(404, 'Application not found or already decided');
+    if (params[1] === 'approve') {
+      if (!validPin(body.pin)) throw bad('Set a starting PIN (4–8 digits) to give them');
+      if (db.prepare('SELECT id FROM users WHERE phone = ?').get(a.phone)) throw new HttpError(409, 'That number already has an account');
+      db.prepare(`INSERT INTO users (name, phone, role, agent_type, city, pin_hash) VALUES (?, ?, 'agent', ?, ?, ?)`)
+        .run(a.name, a.phone, body.agent_type === 'staff' ? 'staff' : 'freelancer', a.city, hashPin(body.pin));
+    }
+    db.prepare(`UPDATE applications SET status = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?`)
+      .run(params[1] === 'approve' ? 'approved' : 'rejected', user.id, a.id);
+    return { ok: true };
   });
 
   route('GET', /^\/api\/stats$/, ['owner', 'admin'], () => {
@@ -310,6 +453,9 @@ function createApp({ db, env = process.env, adapter } = {}) {
       won: one(`SELECT COUNT(*) AS n FROM bookings WHERE status='won'`).n,
       to_visit: one(`SELECT COUNT(*) AS n FROM businesses WHERE status='new'`).n,
       pending_messages: one(`SELECT COUNT(*) AS n FROM outbox WHERE status='pending_approval'`).n,
+      agents_on_duty: one(`SELECT COUNT(*) AS n FROM duty_sessions WHERE ended_at IS NULL`).n,
+      unpaid_agent_pay: one(`SELECT COALESCE(SUM(k.pay_total + k.pay_commission), 0) AS n FROM bookings k JOIN users u ON u.id = k.agent_id WHERE u.role = 'agent' AND k.paid_at IS NULL`).n,
+      pending_applications: one(`SELECT COUNT(*) AS n FROM applications WHERE status = 'pending'`).n,
       open_pipeline_inr_year1: pipeline,
       by_package: byPackage,
       messaging_mode: (adapter || pickAdapter(env)).name,
@@ -388,7 +534,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
       }
       const params = url.pathname.match(r.pattern).slice(1);
       const data = await r.handler({ req, res, body, user, params, query: url.searchParams });
-      send(res, 200, data);
+      if (data !== STREAMING) send(res, 200, data);
     } catch (err) {
       const status = err.status || 500;
       if (status === 500) console.error(err);

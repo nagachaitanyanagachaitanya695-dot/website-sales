@@ -70,11 +70,51 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 `;
 
+const CREATE_EXTRA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS duty_sessions (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES users(id),
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ended_at TEXT,
+  start_lat REAL, start_lng REAL
+);
+CREATE INDEX IF NOT EXISTS idx_duty_agent ON duty_sessions(agent_id, ended_at);
+CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY,
+  agent_id INTEGER NOT NULL REFERENCES users(id),
+  session_id INTEGER NOT NULL REFERENCES duty_sessions(id),
+  lat REAL NOT NULL, lng REAL NOT NULL, accuracy REAL, speed REAL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_loc_session ON locations(session_id, at);
+CREATE TABLE IF NOT EXISTS applications (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL, phone TEXT NOT NULL, city TEXT, area TEXT,
+  vehicle TEXT, experience TEXT, pitch TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  decided_by INTEGER REFERENCES users(id), decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+// Columns added after v0.1 — added in place so existing databases keep working.
+const BOOKING_PAY_COLUMNS = {
+  session_id: 'INTEGER', travel_km: 'REAL', travel_minutes: 'INTEGER', at_shop: 'INTEGER',
+  pay_travel: 'INTEGER DEFAULT 0', pay_time: 'INTEGER DEFAULT 0', pay_visit: 'INTEGER DEFAULT 0',
+  pay_bonus: 'INTEGER DEFAULT 0', pay_commission: 'INTEGER DEFAULT 0', pay_total: 'INTEGER DEFAULT 0',
+  pay_note: 'TEXT', paid_at: 'TEXT',
+};
+
 function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  db.exec(CREATE_EXTRA);
+  const have = new Set(db.prepare('PRAGMA table_info(bookings)').all().map((c) => c.name));
+  for (const [col, type] of Object.entries(BOOKING_PAY_COLUMNS)) {
+    if (!have.has(col)) db.exec(`ALTER TABLE bookings ADD COLUMN ${col} ${type}`);
+  }
   return db;
 }
 

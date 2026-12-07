@@ -5,7 +5,7 @@ ask the owner **two questions** (budget → package), and submit. Each submissio
 with a written **summary for the owner**. **No real message is ever sent until the owner approves it.**
 
 - Country: India · Currency: INR (₹, Indian digit grouping) · Language: English (Hindi slots ready in `public/i18n.js`)
-- Zero dependencies: Node.js ≥ 22.5 built-in HTTP server + built-in SQLite. No API keys needed to run.
+- Zero npm dependencies: Node.js ≥ 22.5 built-in HTTP server + built-in SQLite; the Leaflet map library is bundled in `public/vendor`. No API keys needed to run.
 
 ## Roles
 
@@ -45,6 +45,43 @@ with a written **summary for the owner**. **No real message is ever sent until t
 
   You can edit, **Approve & send**, or **Reject**. Only the owner account can approve; a message can't be sent twice.
   In the default *manual* mode, approving opens WhatsApp on your phone with the text ready — you press send.
+
+## Live tracking (Ola / Rapido style)
+
+- Agents tap **GO ON DUTY**. While on duty their phone sends GPS every ~15 s (points are queued if the network drops).
+- The owner's **Live map** shows each agent as a moving dot with their trail, km travelled, visits and earnings today,
+  plus an activity feed (went on duty, submitted a visit, new lead 🎉). Updates arrive instantly (Server-Sent Events).
+- Location is recorded **only while on duty** and deleted after 30 days.
+- ⚠ It's a website, not an installed app: phones pause websites in the background, so agents should keep the page
+  open while riding (the app asks the phone to keep the screen on). True background tracking needs an Android app — a possible next step.
+
+## Agent pay (petrol + time + results)
+
+Calculated automatically for every visit and frozen at that moment (settings changes only affect new visits):
+
+| Part | Default | Who |
+|---|---|---|
+| Petrol & upkeep per km (from the GPS trail) | ₹103/litre ÷ 45 km/l + ₹0.50 = **₹2.79/km** | everyone |
+| Time (ride + visit) | ₹120/hour, max 60 min per visit | freelancers (staff optional) |
+| Visit fee | ₹20 | freelancers |
+| Lead bonus (interested + mobile given) | ₹50 | freelancers |
+| **Commission when you mark the booking Won** | **10% of the setup fee** (₹1,000 on a website) | freelancers |
+
+Checks: the agent must submit **within 300 m of the shop**, otherwise the visit pays ₹0 and shows "needs review" (you can set the amount by hand).
+GPS jumps faster than 120 km/h are ignored. Per-visit caps: 15 km, 60 min. Change all of this in **Settings**.
+**Payouts** shows what each agent is owed; pay them by UPI/cash, then press *Mark paid* to record it.
+
+## Only people who can close deals
+
+- Agents can't sign up on their own. They apply at **`/#/join`** (with an earnings calculator), and only the owner can approve them.
+- Pay is weighted toward results: commission on signed shops is much bigger than visit pay.
+- Team shows each agent's **close rate**; agents below the minimum (default 10% after 20 visits) are flagged for review.
+
+## Animations & 3D
+
+Draggable 3D package cube on the login page (tilt your phone too), 3D tilt cards with light glare, staggered entrances,
+count-up numbers, button ripples, gliding map markers, confetti when a shop says yes. All pure CSS/JS, light on budget phones,
+and switched off automatically for people who set "reduce motion" on their phone.
 
 ## Package menu & prices
 
