@@ -58,9 +58,10 @@ activity**. Otherwise some phones pause GPS after a while.
 | Path | Purpose |
 |---|---|
 | `capacitor.config.js` | App id/name; the website address comes from `APP_SERVER_URL` |
-| `www/` | Offline page shown when the site can't be reached |
+| `www/` | Placeholder start page; the build adds `offline.html` (shown when the site can't be reached) |
 | `android/` | Native project: permissions, notification icon and text, notification-permission prompt |
-| `scripts/check-config.js` | Refuses to build without a valid `APP_SERVER_URL` |
+| `scripts/check-config.js` | Refuses to build without a valid `APP_SERVER_URL`; writes the offline page with that address |
+| `scripts/offline.template.html` | The offline page, self-contained so it shows even when the site is down |
 
 The app logic itself is the website's `public/map.js` (`nativeApp` + `tracker`): it uses the native GPS
 service when it runs inside the app, and the browser's GPS otherwise.

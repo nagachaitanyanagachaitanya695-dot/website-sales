@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Can't reach the website</title><style>body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;text-align:center}
+main{padding:24px;max-width:360px}.icon{font-size:48px}h1{margin:.3em 0}p{color:#94a3b8;line-height:1.5}
+button{margin-top:12px;padding:14px 28px;border:0;border-radius:12px;background:#f97316;color:#fff;font-size:16px;font-weight:600}
+.addr{font-family:monospace;color:#fdba74;word-break:break-all}</style></head>
+<body><main><div class="icon">📡</div><h1>Can't reach the sales website</h1>
+<p id="why">Check mobile data or Wi-Fi. If your internet works, the website may be offline — tell your owner.</p>
+<p class="addr" id="addr"></p>
+<p>If you are on duty, your GPS points are saved on the phone and sent when the website is reachable again.</p>
+<button id="retry">Try again</button></main>
+<script>
+  var url = __APP_SERVER_URL__;
+  document.getElementById('addr').textContent = url;
+  if (!navigator.onLine) document.getElementById('why').textContent = 'Your phone is offline. Turn on mobile data or Wi-Fi.';
+  document.getElementById('retry').onclick = function () { if (url) location.href = url; else location.reload(); };
+</script></body></html>
