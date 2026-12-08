@@ -130,7 +130,8 @@ async function drawAgentMap(el, shops) {
       routedFrom = from; routedAt = Date.now();
       try {
         const r = await map.route([from.lat, from.lng], [target.lat, target.lng]);
-        chip.replaceChildren(h('div', {}, h('strong', {}, r.minutes != null ? `🛵 ${r.minutes} min` : '📍'), ` · ${r.km.toFixed(1)} km${r.road ? '' : ' (straight line)'}`,
+        chip.replaceChildren(h('div', {}, r.minutes != null ? h('strong', {}, `🛵 ${r.minutes} min`) : h('strong', {}, '📍 Nearest'),
+          r.minutes != null ? ` · ${r.km.toFixed(1)} km` : ` · ${r.km.toFixed(1)} km away`,
           h('div', { class: 'small muted' }, `to ${target.name}`)),
           h('a', { class: 'btn primary', href: directionsLink(target), target: '_blank', rel: 'noopener' }, 'Navigate'));
         chip.classList.remove('hidden');
