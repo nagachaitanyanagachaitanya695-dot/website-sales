@@ -9,37 +9,85 @@ function haversine(a, b) {
 }
 
 // ---------- the agent's phone: send GPS while on duty ----------
+// In the Android app (Capacitor) a native foreground service keeps GPS running with the screen off,
+// and uploads go through native HTTP (Android slows WebView requests after ~5 min in the background).
+// In a normal browser it falls back to watchPosition + Wake Lock.
+const nativeApp = (() => {
+  const C = window.Capacitor;
+  const ok = Boolean(C && C.isNativePlatform && C.isNativePlatform());
+  return {
+    ok,
+    get geo() { return ok ? C.Plugins.BackgroundGeolocation : null; },
+    get http() { return ok ? C.Plugins.CapacitorHttp : null; },
+  };
+})();
+
 const tracker = (() => {
   const QUEUE_KEY = 'pendingPoints';
-  let watchId = null; let timer = null; let wake = null; let last = null; let onDuty = false;
+  let watchId = null; let nativeWatch = null; let timer = null; let wake = null; let last = null; let onDuty = false; let lastFlush = 0; let flushing = false;
   const listeners = new Set();
   let buf = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
   const save = () => localStorage.setItem(QUEUE_KEY, JSON.stringify(buf.slice(-1000)));
 
-  function onPos(p) {
-    const pt = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), speed: p.coords.speed, at: p.timestamp || Date.now() };
+  function addPoint(pt) {
     state.pos = pt;
     listeners.forEach((fn) => fn(pt));
     // Store a point when the agent moved 15 m+, or once a minute while standing.
     if (!last || haversine(last, pt) >= 15 || pt.at - last.at >= 60000) { buf.push(pt); last = pt; save(); }
+    // Timers sleep in the background; a new GPS fix also triggers the upload.
+    if (Date.now() - lastFlush >= 15000) flush();
+  }
+  function onPos(p) {
+    addPoint({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), speed: p.coords.speed, at: p.timestamp || Date.now() });
+  }
+  function onNativePos(loc, err) {
+    if (err) {
+      if (err.code === 'NOT_AUTHORIZED') {
+        toast('Location permission is off. Allow "location all the time" for this app in Settings.');
+        nativeApp.geo.openSettings().catch(() => {});
+      }
+      return;
+    }
+    if (!loc) return;
+    addPoint({ lat: loc.latitude, lng: loc.longitude, accuracy: Math.round(loc.accuracy), speed: loc.speed, at: loc.time || Date.now() });
+  }
+  async function post(points) {
+    if (!nativeApp.ok) return api('/api/location', { method: 'POST', body: { points } });
+    const r = await nativeApp.http.request({ url: new URL('/api/location', location.href).href, method: 'POST', headers: { 'Content-Type': 'application/json' }, data: { points } });
+    if (r.status >= 400) { const e = new Error((r.data && r.data.error) || `HTTP ${r.status}`); e.status = r.status; throw e; }
+    return r.data;
   }
   async function flush() {
-    if (!buf.length || !navigator.onLine) return;
+    if (flushing || !buf.length || !navigator.onLine) return;
+    flushing = true; lastFlush = Date.now();
     const batch = buf.slice(0, 100);
     try {
-      await api('/api/location', { method: 'POST', body: { points: batch } });
+      await post(batch);
       buf = buf.slice(batch.length); save();
     } catch (e) { if (e.status === 409) { buf = []; save(); stopLocal(); } } // server says not on duty
+    finally { flushing = false; }
   }
   async function keepAwake() {
+    if (nativeApp.ok) return; // the native service keeps running; no need to hold the screen on
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch { /* optional */ }
   }
   document.addEventListener('visibilitychange', () => { if (onDuty && document.visibilityState === 'visible') { keepAwake(); flush(); } });
   window.addEventListener('online', flush);
 
-  function startLocal() {
+  async function startLocal() {
     onDuty = true;
-    if (watchId === null && navigator.geolocation) {
+    if (nativeApp.ok) {
+      if (nativeWatch === null) {
+        nativeWatch = 'pending';
+        try {
+          nativeWatch = await nativeApp.geo.addWatcher({
+            backgroundTitle: 'On duty — sharing location',
+            backgroundMessage: 'Your route is shared with the owner so petrol and time get paid. Go off duty to stop.',
+            requestPermissions: true, stale: false, distanceFilter: 15,
+          }, onNativePos);
+        } catch (e) { nativeWatch = null; throw e; }
+      }
+    } else if (watchId === null && navigator.geolocation) {
       watchId = navigator.geolocation.watchPosition(onPos, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
     }
     clearInterval(timer); timer = setInterval(flush, 15000);
@@ -48,17 +96,19 @@ const tracker = (() => {
   function stopLocal() {
     onDuty = false;
     if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-    watchId = null; clearInterval(timer); last = null;
+    if (nativeWatch && nativeWatch !== 'pending') nativeApp.geo.removeWatcher({ id: nativeWatch }).catch(() => {});
+    watchId = null; nativeWatch = null; clearInterval(timer); last = null;
     if (wake) { wake.release().catch(() => {}); wake = null; }
   }
   return {
     get onDuty() { return onDuty; },
-    async resume() { try { const d = await api('/api/duty'); if (d.on_duty) startLocal(); } catch { /* offline */ } },
+    native: nativeApp.ok,
+    async resume() { try { const d = await api('/api/duty'); if (d.on_duty) await startLocal(); } catch { /* offline */ } },
     async start() {
       const pos = await getPosition();
       if (!pos) throw new Error('Turn on location (GPS) to go on duty');
       await api('/api/duty/start', { method: 'POST', body: pos });
-      startLocal();
+      await startLocal();
     },
     async stop() { await flush(); await api('/api/duty/stop', { method: 'POST', body: {} }); stopLocal(); },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -89,7 +139,7 @@ async function dutyCard() {
         h('div', {}, kmEl, h('span', {}, on ? 'this shift' : 'travelled today')),
         h('div', {}, h('strong', { class: 'count' }, String(d.today.visits)), h('span', {}, 'visits')))),
     h('p', { class: 'small muted' }, on
-      ? `📡 Sharing live location with the owner. Petrol is paid at ₹${d.cost_per_km}/km from your GPS trail. Keep this page open — phones pause websites in the background.`
+      ? `📡 Sharing live location with the owner. Petrol is paid at ₹${d.cost_per_km}/km from your GPS trail. ${tracker.native ? 'It keeps working with the screen off.' : 'Keep this page open — phones pause websites in the background. The Android app keeps tracking with the screen off.'}`
       : 'Go on duty before you ride to your first shop, so your petrol (per km) and time get paid.'));
 }
 

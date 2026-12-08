@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sales Agent</string>
+    <string name="title_activity_main">Sales Agent</string>
+    <string name="package_name">in.websitesales.agent</string>
+    <string name="custom_url_scheme">in.websitesales.agent</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">On duty location</string>
+    <string name="capacitor_background_geolocation_notification_color">#F97316</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>
+</resources>

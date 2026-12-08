@@ -133,3 +133,9 @@ provider's secret settings. `.env` is git-ignored; only `.env.example` (empty va
 ## Hindi (later)
 
 Add translations under `hi` in `public/i18n.js`; missing keys fall back to English. A language switch only needs `localStorage.lang = 'hi'`.
+
+## Android app for field agents
+
+`android-app/` wraps this website in an Android app (Capacitor) whose GPS keeps running with the
+screen off while an agent is on duty. Build it with `APP_SERVER_URL=https://your-site.in npm run build:debug`.
+Full steps, phone battery settings and the Play Store checklist are in [android-app/README.md](android-app/README.md).
