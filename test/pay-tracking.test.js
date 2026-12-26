@@ -7,7 +7,7 @@ const { createApp, ensureOwner } = require('../src/app');
 const { trailKm, computeVisitPay } = require('../src/pay');
 const { DEFAULTS, costPerKm } = require('../src/settings');
 
-const ENV = { SESSION_SECRET: 'y'.repeat(40), OWNER_PHONE: '9000000001', OWNER_PIN: '1234' };
+const ENV = { SESSION_SECRET: 'y'.repeat(40), OWNER_PHONE: '9000000001', OWNER_PIN: '2580' };
 
 async function boot() {
   const db = openDb(':memory:');
@@ -59,15 +59,15 @@ test('live tracking → paid visit → commission on Won → payout; join reques
   const { db, server, client, base } = await boot();
   t.after(() => server.close());
   const owner = client(); const agent = client(); const anon = client();
-  await owner('POST', '/api/login', { phone: '9000000001', pin: '1234' });
+  await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
 
   // Only approved people become agents.
   assert.equal((await anon('POST', '/api/apply', { name: 'Kiran', phone: '9000000005', city: 'Bengaluru', vehicle: 'bike', pitch: 'I sold insurance door to door for 3 years' })).status, 200);
   const apps = (await owner('GET', '/api/applications')).data.applications;
   assert.equal(apps[0].status, 'pending');
-  assert.equal((await agent('POST', '/api/login', { phone: '9000000005', pin: '4321' })).status, 401);
-  assert.equal((await owner('POST', `/api/applications/${apps[0].id}/approve`, { pin: '4321' })).status, 200);
-  assert.equal((await agent('POST', '/api/login', { phone: '9000000005', pin: '4321' })).status, 200);
+  assert.equal((await agent('POST', '/api/login', { phone: '9000000005', pin: '4917' })).status, 401);
+  assert.equal((await owner('POST', `/api/applications/${apps[0].id}/approve`, { pin: '4917' })).status, 200);
+  assert.equal((await agent('POST', '/api/login', { phone: '9000000005', pin: '4917' })).status, 200);
 
   const shop = (await owner('POST', '/api/businesses', { name: 'Glow Salon', city: 'Bengaluru', area: 'Indiranagar', lat: 12.988, lng: 77.64 })).data.business;
 
@@ -132,7 +132,7 @@ test('Google Maps: key only for logged-in users, CSP opens Google only when conf
   const key = 'AIzaFAKEKEYfortests_1234567890abc';
   const g = await make({ GOOGLE_MAPS_API_KEY: key });
   assert.equal((await fetch(g + '/api/catalog')).status, 401, 'key not given to strangers');
-  const login = await fetch(g + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '9000000001', pin: '1234' }) });
+  const login = await fetch(g + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: '9000000001', pin: '2580' }) });
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const cat = await (await fetch(g + '/api/catalog', { headers: { cookie } })).json();
   assert.deepEqual(cat.map, { provider: 'google', key, mapId: 'DEMO_MAP_ID' });

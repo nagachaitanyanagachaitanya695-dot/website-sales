@@ -115,6 +115,9 @@ function openDb(file) {
   for (const [col, type] of Object.entries(BOOKING_PAY_COLUMNS)) {
     if (!have.has(col)) db.exec(`ALTER TABLE bookings ADD COLUMN ${col} ${type}`);
   }
+  const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  // Bumped whenever a PIN changes or an account is switched off: every old login for that person stops working.
+  if (!userCols.has('session_ver')) db.exec('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

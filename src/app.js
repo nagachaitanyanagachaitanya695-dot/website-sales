@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { hashPin, verifyPin, validPin, normalizePhone, makeSessions, SESSION_DAYS } = require('./auth');
+const { hashPin, verifyPin, validPin, weakPin, normalizePhone, makeSessions, SESSION_DAYS } = require('./auth');
 const catalog = require('./catalog');
 const { distanceMeters, directionsUrl, parseLatLng } = require('./geo');
 const { buildSummary } = require('./summary');
@@ -74,6 +74,28 @@ function createApp({ db, env = process.env, adapter } = {}) {
   const SECURITY_HEADERS = securityHeaders(tileOrigin, Boolean(googleKey));
 
   const userById = (id) => db.prepare('SELECT id, name, phone, role, agent_type, city, active FROM users WHERE id = ?').get(id);
+  const endSessions = (id) => db.prepare('UPDATE users SET session_ver = session_ver + 1 WHERE id = ?').run(id);
+  const checkNewPin = (pin) => {
+    if (!validPin(pin)) throw bad('PIN must be 4–8 digits');
+    if (weakPin(pin)) throw bad('That PIN is too easy to guess (like 1234 or 1111). Pick another.');
+  };
+  // Behind a host's proxy (Railway, Render, nginx) every request comes from the proxy, so read the visitor's own address
+  // from X-Forwarded-For — only when TRUST_PROXY=1, because without a proxy anyone could fake that header.
+  const clientIp = (req) => {
+    if (env.TRUST_PROXY === '1') {
+      const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (hops.length) return hops[hops.length - 1];
+    }
+    return req.socket.remoteAddress || 'x';
+  };
+  const ipFails = new Map();
+  const IP_FAIL_LIMIT = 30;
+  setInterval(() => {
+    const now = Date.now();
+    for (const [k, f] of loginFails) if (f.until <= now && f.at < now - 3600000) loginFails.delete(k);
+    for (const [k, f] of ipFails) if (f.reset <= now) ipFails.delete(k);
+    for (const [k, hits] of applyHits) if (!hits.some((t) => t > now - 3600000)) applyHits.delete(k);
+  }, 600000).unref();
   const isStaff = (u) => u.role === 'owner' || u.role === 'admin';
 
   // ---------- routes ----------
@@ -83,17 +105,21 @@ function createApp({ db, env = process.env, adapter } = {}) {
   route('POST', /^\/api\/login$/, null, ({ body, res, req }) => {
     const phone = normalizePhone(body.phone);
     if (!phone || !validPin(body.pin)) throw bad('Enter a 10-digit mobile number and your 4–8 digit PIN');
+    const ip = clientIp(req); const fi = ipFails.get(ip);
+    if (fi && fi.reset > Date.now() && fi.n >= IP_FAIL_LIMIT) throw new HttpError(429, 'Too many wrong PINs from this network. Try again later.');
     const f = loginFails.get(phone);
     if (f && f.until > Date.now()) throw new HttpError(429, 'Too many wrong PINs. Try again in 10 minutes.');
     const u = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
     if (!u || !u.active || !verifyPin(body.pin, u.pin_hash)) {
       const lockExpired = f && f.until && f.until <= Date.now();
       const fails = (lockExpired ? 0 : f?.fails || 0) + 1;
-      loginFails.set(phone, { fails, until: fails >= 5 ? Date.now() + 600000 : 0 });
+      loginFails.set(phone, { fails, until: fails >= 5 ? Date.now() + 600000 : 0, at: Date.now() });
+      const live = fi && fi.reset > Date.now() ? fi : { n: 0, reset: Date.now() + 3600000 };
+      ipFails.set(ip, { n: live.n + 1, reset: live.reset });
       throw new HttpError(401, 'Wrong mobile number or PIN');
     }
     loginFails.delete(phone);
-    setCookie(req, res, sessions.issue(u.id), SESSION_DAYS * 86400);
+    setCookie(req, res, sessions.issue(u.id, u.session_ver), SESSION_DAYS * 86400);
     return { user: userById(u.id) };
   });
 
@@ -210,7 +236,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
     if (role === 'admin' && user.role !== 'owner') throw new HttpError(403, 'Only the owner can add admins');
     const phone = normalizePhone(body.phone); const name = str(body.name, 80);
     if (!name || !phone) throw bad('Name and a valid 10-digit mobile number are required');
-    if (!validPin(body.pin)) throw bad('PIN must be 4–8 digits');
+    checkNewPin(body.pin);
     const agentType = role === 'agent' ? (body.agent_type === 'freelancer' ? 'freelancer' : 'staff') : null;
     if (db.prepare('SELECT id FROM users WHERE phone = ?').get(phone)) throw new HttpError(409, 'That mobile number is already registered');
     const r = db.prepare(`INSERT INTO users (name, phone, role, agent_type, city, pin_hash) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -222,10 +248,14 @@ function createApp({ db, env = process.env, adapter } = {}) {
     const target = userById(Number(params[0]));
     if (!target) throw new HttpError(404, 'User not found');
     if (target.role === 'owner' || (target.role === 'admin' && user.role !== 'owner')) throw new HttpError(403, 'Not allowed');
-    if (body.active !== undefined) db.prepare('UPDATE users SET active = ? WHERE id = ?').run(body.active ? 1 : 0, target.id);
+    if (body.pin !== undefined) checkNewPin(body.pin);
+    if (body.active !== undefined) {
+      db.prepare('UPDATE users SET active = ? WHERE id = ?').run(body.active ? 1 : 0, target.id);
+      if (!body.active) endSessions(target.id);
+    }
     if (body.pin !== undefined) {
-      if (!validPin(body.pin)) throw bad('PIN must be 4–8 digits');
       db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(body.pin), target.id);
+      endSessions(target.id); // a new PIN logs them out of every phone, e.g. after a lost or stolen phone
     }
     if (body.agent_type !== undefined && target.role === 'agent') {
       db.prepare('UPDATE users SET agent_type = ? WHERE id = ?').run(body.agent_type === 'freelancer' ? 'freelancer' : 'staff', target.id);
@@ -433,7 +463,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
 
   // ----- join requests: only people you approve become agents -----
   route('POST', /^\/api\/apply$/, null, ({ body, req }) => {
-    const ip = req.socket.remoteAddress || 'x'; const now = Date.now();
+    const ip = clientIp(req); const now = Date.now();
     const hits = (applyHits.get(ip) || []).filter((t) => t > now - 3600000);
     if (hits.length >= 5) throw new HttpError(429, 'Too many applications from this network. Try later.');
     applyHits.set(ip, [...hits, now]);
@@ -453,6 +483,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
     if (!a) throw new HttpError(404, 'Application not found or already decided');
     if (params[1] === 'approve') {
       if (!validPin(body.pin)) throw bad('Set a starting PIN (4–8 digits) to give them');
+      if (weakPin(body.pin)) throw bad('That PIN is too easy to guess (like 1234 or 1111). Pick another.');
       if (db.prepare('SELECT id FROM users WHERE phone = ?').get(a.phone)) throw new HttpError(409, 'That number already has an account');
       db.prepare(`INSERT INTO users (name, phone, role, agent_type, city, pin_hash) VALUES (?, ?, 'agent', ?, ?, ?)`)
         .run(a.name, a.phone, body.agent_type === 'staff' ? 'staff' : 'freelancer', a.city, hashPin(body.pin));
@@ -499,12 +530,15 @@ function createApp({ db, env = process.env, adapter } = {}) {
   function setCookie(req, res, value, maxAge) {
     const secure = env.NODE_ENV === 'production' || req.headers['x-forwarded-proto'] === 'https';
     res.setHeader('Set-Cookie', `sid=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
+    if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   }
   function currentUser(req) {
     const m = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie || '');
     const s = m && sessions.read(m[1]);
     const u = s && userById(s.uid);
-    return u && u.active ? u : null;
+    if (!u || !u.active) return null;
+    const ver = db.prepare('SELECT session_ver FROM users WHERE id = ?').get(u.id).session_ver;
+    return (s.v || 0) === ver ? u : null;
   }
   function send(res, status, data) {
     const json = JSON.stringify(data);
@@ -569,7 +603,7 @@ function ensureOwner(db, env = process.env, log = console.log) {
   const phone = normalizePhone(env.OWNER_PHONE);
   if (!phone) throw new Error('First run: set OWNER_PHONE (your 10-digit mobile) so the owner account can be created');
   let pin = env.OWNER_PIN; let generated = false;
-  if (!validPin(pin)) { pin = String(require('node:crypto').randomInt(100000, 1000000)); generated = true; }
+  if (!validPin(pin) || weakPin(pin)) { pin = String(require('node:crypto').randomInt(100000, 1000000)); generated = true; }
   db.prepare(`INSERT INTO users (name, phone, role, pin_hash) VALUES (?, ?, 'owner', ?)`).run(env.OWNER_NAME || 'Owner', phone, hashPin(pin));
   if (generated) log(`[setup] Owner account created for ${phone}. One-time PIN: ${pin} — log in and keep it safe.`);
   else log(`[setup] Owner account created for ${phone} using OWNER_PIN.`);

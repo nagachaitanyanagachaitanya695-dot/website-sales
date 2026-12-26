@@ -9,7 +9,7 @@ const { parseLatLng, distanceMeters, directionsUrl } = require('../src/geo');
 const { fitsBudget, getPackage, formatINR } = require('../src/catalog');
 const { whatsappCloudAdapter } = require('../src/messaging');
 
-const ENV = { SESSION_SECRET: 'x'.repeat(40), OWNER_PHONE: '9000000001', OWNER_PIN: '1234', OWNER_WHATSAPP: '9000000001' };
+const ENV = { SESSION_SECRET: 'x'.repeat(40), OWNER_PHONE: '9000000001', OWNER_PIN: '2580', OWNER_WHATSAPP: '9000000001' };
 
 async function startServer(adapter) {
   const db = openDb(':memory:');
@@ -36,8 +36,8 @@ test('full flow: admin adds business, agent visits, owner approves message', asy
   t.after(() => server.close());
   const owner = client(); const agent = client();
 
-  assert.equal((await owner('POST', '/api/login', { phone: '+91 90000 00001', pin: '1234' })).status, 200);
-  const add = await owner('POST', '/api/users', { name: 'Ravi', phone: '9000000002', pin: '5555', role: 'agent', agent_type: 'freelancer', city: 'Pune' });
+  assert.equal((await owner('POST', '/api/login', { phone: '+91 90000 00001', pin: '2580' })).status, 200);
+  const add = await owner('POST', '/api/users', { name: 'Ravi', phone: '9000000002', pin: '5172', role: 'agent', agent_type: 'freelancer', city: 'Pune' });
   assert.equal(add.status, 200); assert.equal(add.data.user.agent_type, 'freelancer');
 
   const biz = await owner('POST', '/api/businesses', { name: 'Shree Salon', category: 'Salon', city: 'Pune', area: 'Kothrud',
@@ -45,7 +45,7 @@ test('full flow: admin adds business, agent visits, owner approves message', asy
   assert.equal(biz.status, 200); assert.equal(biz.data.business.lat, 18.5074);
   await owner('POST', '/api/businesses', { name: 'Far Away Shop', city: 'Pune', area: 'Hinjewadi', lat: 18.59, lng: 73.73 });
 
-  assert.equal((await agent('POST', '/api/login', { phone: '9000000002', pin: '5555' })).status, 200);
+  assert.equal((await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' })).status, 200);
   assert.equal((await agent('GET', '/api/businesses')).status, 403, 'agents cannot use admin list');
   const near = await agent('GET', '/api/nearby?lat=18.5080&lng=73.8080&radius_km=2');
   assert.deepEqual(near.data.businesses.map((b) => b.name), ['Shree Salon']);
@@ -88,7 +88,7 @@ test('auth: wrong PIN lockout, CSRF content-type guard, deactivated users', asyn
   const c = client();
   assert.equal((await c('POST', '/api/login', { phone: '9000000009', pin: '1111' })).status, 401);
   for (let i = 0; i < 5; i++) await c('POST', '/api/login', { phone: '9000000001', pin: '9999' });
-  assert.equal((await c('POST', '/api/login', { phone: '9000000001', pin: '1234' })).status, 429);
+  assert.equal((await c('POST', '/api/login', { phone: '9000000001', pin: '2580' })).status, 429);
   const port = server.address().port;
   const res = await fetch(`http://127.0.0.1:${port}/api/login`, { method: 'POST', body: 'phone=1', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
   assert.equal(res.status, 415);
@@ -114,4 +114,47 @@ test('whatsapp cloud adapter builds the right request and surfaces errors', asyn
   assert.equal(JSON.parse(calls[0].init.body).to, '919000000003');
   const bad = whatsappCloudAdapter({ token: 'T', phoneNumberId: '1', fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ error: { message: 'bad token' } }) }) });
   await assert.rejects(bad.send({ channel: 'whatsapp', recipient: '9000000003', body: 'x' }), /bad token/);
+});
+
+test('security: new PIN or switch-off ends old logins; weak PINs refused; roles enforced on the server', async (t) => {
+  const { server, client } = await startServer();
+  t.after(() => server.close());
+  const owner = client(); const agentPhone1 = client(); const agentPhone2 = client(); const stranger = client();
+  await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
+  for (const weak of ['1234', '0000', '9876', '123456']) {
+    assert.equal((await owner('POST', '/api/users', { name: 'W', phone: '9000000040', pin: weak })).status, 400, weak);
+  }
+  const { data } = await owner('POST', '/api/users', { name: 'Asha', phone: '9000000041', pin: '7302', role: 'agent' });
+  await agentPhone1('POST', '/api/login', { phone: '9000000041', pin: '7302' });
+  await agentPhone2('POST', '/api/login', { phone: '9000000041', pin: '7302' });
+  assert.equal((await agentPhone1('GET', '/api/me')).status, 200);
+
+  // Hole 1: an agent (or a stranger) cannot open owner/admin data, even by typing the address.
+  for (const [m, p] of [['GET', '/api/users'], ['GET', '/api/bookings'], ['GET', '/api/outbox'], ['GET', '/api/settings'], ['GET', '/api/live']]) {
+    assert.equal((await agentPhone1(m, p)).status, 403, p);
+    assert.equal((await stranger(m, p)).status, 401, p);
+  }
+  // Hole 8: an agent cannot make themselves admin or owner.
+  assert.equal((await agentPhone1('PATCH', `/api/users/${data.user.id}`, { role: 'owner' })).status, 403);
+  assert.equal((await stranger('POST', '/api/apply', { name: 'X', phone: '9000000042', role: 'owner' })).status, 200);
+  assert.equal((await owner('GET', '/api/users')).data.users.find((u) => u.phone === '9000000042'), undefined);
+
+  // Lost phone: owner sets a new PIN -> both phones are logged out at once.
+  assert.equal((await owner('PATCH', `/api/users/${data.user.id}`, { pin: '6149' })).status, 200);
+  assert.equal((await agentPhone1('GET', '/api/me')).status, 401);
+  assert.equal((await agentPhone2('GET', '/api/me')).status, 401);
+  await agentPhone1('POST', '/api/login', { phone: '9000000041', pin: '6149' });
+  assert.equal((await agentPhone1('GET', '/api/me')).status, 200);
+  // Switching an account off ends its logins too.
+  await owner('PATCH', `/api/users/${data.user.id}`, { active: false });
+  assert.equal((await agentPhone1('GET', '/api/me')).status, 401);
+});
+
+test('security: PIN guessing across many numbers from one network is stopped', async (t) => {
+  const { server, client } = await startServer();
+  t.after(() => server.close());
+  const c = client();
+  for (let i = 0; i < 30; i++) await c('POST', '/api/login', { phone: `90000002${String(i).padStart(2, '0')}`, pin: '2468' });
+  // Even the real owner PIN is refused from that network for now.
+  assert.equal((await c('POST', '/api/login', { phone: '9000000001', pin: '2580' })).status, 429);
 });

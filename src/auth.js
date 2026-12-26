@@ -18,6 +18,13 @@ function verifyPin(pin, stored) {
 }
 
 function validPin(pin) { return /^\d{4,8}$/.test(String(pin || '')); }
+// PINs a stranger would try first: all the same digit, or counting up or down (1234, 9876, 123456...).
+function weakPin(pin) {
+  const d = String(pin || '');
+  if (/^(\d)\1+$/.test(d)) return true;
+  const up = '01234567890123456789', down = '98765432109876543210';
+  return up.includes(d) || down.includes(d);
+}
 
 // Indian mobile: keep digits, drop leading 0 / +91 / 91, expect 10 digits starting 6-9.
 function normalizePhone(raw) {
@@ -31,9 +38,9 @@ function makeSessions(secret) {
   if (!secret || secret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters');
   const sign = (payload) => crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return {
-    issue(userId) {
+    issue(userId, ver = 0) {
       const exp = Date.now() + SESSION_DAYS * 86400000;
-      const payload = Buffer.from(JSON.stringify({ uid: userId, exp })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({ uid: userId, v: ver, exp })).toString('base64url');
       return `${payload}.${sign(payload)}`;
     },
     read(token) {
@@ -49,4 +56,4 @@ function makeSessions(secret) {
   };
 }
 
-module.exports = { hashPin, verifyPin, validPin, normalizePhone, makeSessions, SESSION_DAYS };
+module.exports = { hashPin, verifyPin, validPin, weakPin, normalizePhone, makeSessions, SESSION_DAYS };
