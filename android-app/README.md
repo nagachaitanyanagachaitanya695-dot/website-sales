@@ -18,12 +18,14 @@ Needs Node 22+, Java 21 and the Android SDK (platform 36, build-tools 36).
 ```bash
 cd android-app
 npm install
-APP_SERVER_URL=https://your-site.in npm run build:debug
+npm run build:debug
 # → android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- `APP_SERVER_URL` must be your live website (https).
-- Plain `http://192.168.x.x:3000` is accepted only for testing on your own Wi-Fi.
+- The app asks for the website address (https) on first open and checks that this website answers there. One APK works for any address.
+- To change it later: hold the app icon → **Change website**, or use the link on the "Can't reach" page.
+- Optional: `APP_SERVER_URL=https://your-site.in npm run build:debug` fixes the address in the app, so agents never see that question.
+- Plain `http://192.168.x.x:3000` works only through `APP_SERVER_URL`, for testing on your own Wi-Fi.
 - Optional variables:
   - `APP_ID`: default `in.websitesales.agent`. **Can't be changed after publishing on Play.**
   - `APP_NAME`: default "Sales Agent".
@@ -33,7 +35,7 @@ APP_SERVER_URL=https://your-site.in npm run build:debug
 
 1. Send `app-debug.apk` to the agent, for example by WhatsApp or Drive.
 2. On the phone, open the file and allow "install unknown apps".
-3. Open the app and log in.
+3. Open the app, type the website address, and log in.
 4. Tap **Go on duty**. Allow **location** and **notifications**.
 
 **Phone brands that stop background apps** (Xiaomi, Oppo, Vivo, Realme, Samsung): in
@@ -57,10 +59,10 @@ activity**. Otherwise some phones pause GPS after a while.
 
 | Path | Purpose |
 |---|---|
-| `capacitor.config.js` | App id/name; the website address comes from `APP_SERVER_URL` |
+| `capacitor.config.js` | App id/name; optional fixed website address (`APP_SERVER_URL`) |
 | `www/` | Placeholder start page; the build adds `offline.html` (shown when the site can't be reached) |
-| `android/` | Native project: permissions, notification icon and text, notification-permission prompt |
-| `scripts/check-config.js` | Refuses to build without a valid `APP_SERVER_URL`; writes the offline page with that address |
+| `android/` | Native project: permissions, notification icon and text, notification-permission prompt, first-open address screen (`SetupActivity`) |
+| `scripts/check-config.js` | Refuses a wrong `APP_SERVER_URL`; adds the offline page |
 | `scripts/offline.template.html` | The offline page, self-contained so it shows even when the site is down |
 
 The app logic itself is the website's `public/map.js` (`nativeApp` + `tracker`): it uses the native GPS

@@ -5,7 +5,7 @@ const mountPoint = document.getElementById('view');
 let view = mountPoint; // each render builds into a fresh detached node, mounted only if still current
 let renderGen = 0;
 function put(...nodes) { view.append(...nodes.filter((n) => n !== null && n !== undefined && n !== false)); }
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
 // ---------- helpers ----------
 function h(tag, props, ...kids) {

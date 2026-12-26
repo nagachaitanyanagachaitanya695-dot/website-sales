@@ -111,11 +111,21 @@ Edit `src/catalog.js`. **The prices there are examples** — replace them with y
 ## Run it
 
 ```bash
-cp .env.example .env        # fill OWNER_PHONE and SESSION_SECRET
+cp .env.example .env        # fill OWNER_PHONE
 npm start                   # http://localhost:3000 — first start creates your owner login
 npm run seed:demo           # optional: 6 demo Bengaluru shops + demo agent 9000000002 / PIN 2222
 npm test
 ```
+
+## Put it online (Railway)
+
+1. Railway → **New Project → Deploy from GitHub repo** → `website-sales`. `railway.json` and `Dockerfile` set up the rest.
+2. **Variables**: add `OWNER_PHONE` (your 10-digit mobile) and `OWNER_PIN` (4–8 digits, not an easy one).
+3. Right-click the service → **Attach volume**, mount path `/data`. Your bookings live here. The app refuses to start without it.
+4. **Settings → Networking → Generate Domain**. That `https://…` address is what agents type in the Android app.
+
+Other hosts: run the `Dockerfile` with a permanent disk, set `DATABASE_FILE` to a path on it, and set `TRUST_PROXY=1`.
+If `SESSION_SECRET` is not set, the app makes one and keeps it beside the database.
 
 ## Secrets — never in code or chat
 

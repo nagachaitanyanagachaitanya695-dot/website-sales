@@ -81,8 +81,9 @@ function createApp({ db, env = process.env, adapter } = {}) {
   };
   // Behind a host's proxy (Railway, Render, nginx) every request comes from the proxy, so read the visitor's own address
   // from X-Forwarded-For — only when TRUST_PROXY=1, because without a proxy anyone could fake that header.
+  const trustProxy = env.TRUST_PROXY ? env.TRUST_PROXY === '1' : Boolean(env.RAILWAY_ENVIRONMENT_ID);
   const clientIp = (req) => {
-    if (env.TRUST_PROXY === '1') {
+    if (trustProxy) {
       const hops = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
       if (hops.length) return hops[hops.length - 1];
     }
@@ -453,6 +454,11 @@ function createApp({ db, env = process.env, adapter } = {}) {
   // ----- settings (owner) -----
   route('GET', /^\/api\/settings$/, ['owner', 'admin'], () => ({ settings: settings.get(), cost_per_km: costPerKm(settings.get()) }));
   route('PUT', /^\/api\/settings$/, ['owner'], ({ body }) => { const s2 = settings.update(body); return { settings: s2, cost_per_km: costPerKm(s2) }; });
+
+  // The Android app checks this before saving a website address; hosts use it to see that the site is up.
+  route('GET', /^\/api\/health$/, null, ({ res }) => {
+    db.prepare('SELECT 1').get(); res.setHeader('X-App', 'website-sales'); return { ok: true };
+  });
 
   // Public: what a field partner earns (shown on the Join page calculator).
   route('GET', /^\/api\/public\/rates$/, null, () => {

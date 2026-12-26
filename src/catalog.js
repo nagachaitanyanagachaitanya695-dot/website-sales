@@ -41,7 +41,7 @@ const PACKAGES = [
   },
 ];
 
-const formatter = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: CURRENCY, maximumFractionDigits: 0 });
+const formatter = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: CURRENCY, minimumFractionDigits: 0, maximumFractionDigits: 0 });
 function formatINR(n) {
   if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
   return formatter.format(Number(n));
