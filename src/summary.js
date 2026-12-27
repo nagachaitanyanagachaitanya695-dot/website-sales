@@ -17,6 +17,7 @@ function buildSummary({ booking, business, agent }) {
     `New field visit — ${OUTCOME_LABEL[booking.outcome] || booking.outcome}`,
     `Business: ${business.name}${business.category ? ` (${business.category})` : ''}`,
     `Location: ${business.area}, ${business.city}`,
+    ...(business.lat != null ? [`Map: https://www.google.com/maps?q=${business.lat},${business.lng}`] : []),
     `1) Budget: ${budgetText(booking)}`,
     `2) Package: ${pkg ? `${pkg.name} — setup ${formatINR(pkg.setup)} + ${formatINR(pkg.monthly)}/month` : 'Not chosen'}`,
   ];

@@ -1,5 +1,5 @@
 'use strict';
-/* global mapkit, whenMounted, getPosition, render, h, api, toast, guard, inr, state, put, onCleanup, VIEWS, fx, t, km */
+/* global mapkit, whenMounted, getPosition, render, h, api, toast, guard, inr, state, put, onCleanup, VIEWS, t, icon, phone, pageHead, dist */
 // Live tracking (like Ola / Rapido): agent goes On duty → phone sends GPS every ~15 s → owner's map moves live.
 
 function haversine(a, b) {
@@ -52,13 +52,13 @@ const tracker = (() => {
     addPoint({ lat: loc.latitude, lng: loc.longitude, accuracy: Math.round(loc.accuracy), speed: loc.speed, at: loc.time || Date.now() });
   }
   async function post(points) {
-    if (!nativeApp.ok) return api('/api/location', { method: 'POST', body: { points } });
+    if (phone || !nativeApp.ok) return api('/api/location', { method: 'POST', body: { points } });
     const r = await nativeApp.http.request({ url: new URL('/api/location', location.href).href, method: 'POST', headers: { 'Content-Type': 'application/json' }, data: { points } });
     if (r.status >= 400) { const e = new Error((r.data && r.data.error) || `HTTP ${r.status}`); e.status = r.status; throw e; }
     return r.data;
   }
   async function flush() {
-    if (flushing || !buf.length || !navigator.onLine) return;
+    if (flushing || !buf.length || (!phone && !navigator.onLine)) return;
     flushing = true; lastFlush = Date.now();
     const batch = buf.slice(0, 100);
     try {
@@ -82,7 +82,7 @@ const tracker = (() => {
         try {
           nativeWatch = await nativeApp.geo.addWatcher({
             backgroundTitle: 'On duty — sharing location',
-            backgroundMessage: 'Your route is shared with the owner so petrol and time get paid. Go off duty to stop.',
+            backgroundMessage: 'Your route is recorded so your petrol and time get paid. Go off duty to stop.',
             requestPermissions: true, stale: false, distanceFilter: 15,
           }, onNativePos);
         } catch (e) { nativeWatch = null; throw e; }
@@ -115,32 +115,33 @@ const tracker = (() => {
   };
 })();
 
-// Duty switch card at the top of the agent's Nearby screen.
-async function dutyCard() {
-  const d = await api('/api/duty');
-  const on = d.on_duty;
-  const sw = h('button', { type: 'button', class: 'duty-switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on),
-    onclick: guard(async () => {
-      if (tracker.onDuty || on) { await tracker.stop(); toast('Off duty. Location sharing stopped.'); }
-      else { await tracker.start(); toast('You are on duty. Your location is shared with the owner until you go off duty.'); }
-      render();
-    }) }, h('span', { class: 'knob' }), h('span', { class: 'label' }, on ? 'ON DUTY' : 'GO ON DUTY'));
-  const kmEl = h('strong', {}, `${Number(on ? d.session_km : d.today.km).toFixed(1)} km`);
-  if (on) {
-    const timer = setInterval(async () => {
-      try { const n = await api('/api/duty'); if (n.on_duty) kmEl.textContent = `${Number(n.session_km).toFixed(1)} km`; } catch { /* offline */ }
-    }, 20000);
-    onCleanup(() => clearInterval(timer));
-  }
-  return h('div', { class: 'card duty' + (on ? ' on' : '') },
-    h('div', { class: 'duty-top' }, sw,
-      h('div', { class: 'duty-stats' },
-        h('div', {}, h('strong', { class: 'count' }, inr.format(d.today.earned)), h('span', {}, 'earned today')),
-        h('div', {}, kmEl, h('span', {}, on ? 'this shift' : 'travelled today')),
-        h('div', {}, h('strong', { class: 'count' }, String(d.today.visits)), h('span', {}, 'visits')))),
-    h('p', { class: 'small muted' }, on
-      ? `📡 Sharing live location with the owner. Petrol is paid at ₹${d.cost_per_km}/km from your GPS trail. ${tracker.native ? 'It keeps working with the screen off.' : 'Keep this page open — phones pause websites in the background. The Android app keeps tracking with the screen off.'}`
-      : 'Go on duty before you ride to your first shop, so your petrol (per km) and time get paid.'));
+// Slide to go on duty (tap works too). When on, it shows today's money and distance.
+async function dutyBar() {
+  const d = await api('/api/duty'); const on = d.on_duty;
+  const knob = h('span', { class: 'knob' }, icon(on ? 'bike' : 'right'));
+  const sw = h('button', { type: 'button', class: 'slide' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), 'aria-label': 'On duty' }, knob,
+    h('span', { class: 'slide-text', text: on ? 'On duty' : 'Slide to start work' }));
+  const flip = guard(async () => {
+    if (on) { await tracker.stop(); toast('Off duty. Your location is no longer recorded.'); } else { await tracker.start(); toast('On duty. Your ride now counts towards your pay.'); }
+    render();
+  });
+  let x0 = null; let moved = 0;
+  sw.addEventListener('pointerdown', (e) => { x0 = e.clientX; moved = 0; sw.setPointerCapture(e.pointerId); });
+  sw.addEventListener('pointermove', (e) => {
+    if (x0 === null) return;
+    const room = sw.clientWidth - knob.offsetWidth - 12; moved = on ? Math.max(-room, Math.min(0, e.clientX - x0)) : Math.max(0, Math.min(room, e.clientX - x0));
+    knob.style.transition = 'none'; knob.style.transform = `translateX(${(on ? room : 0) + moved}px)`;
+  });
+  const drop = () => { if (x0 === null) return; x0 = null; knob.style.transition = ''; knob.style.transform = ''; };
+  sw.addEventListener('pointerup', drop); sw.addEventListener('pointercancel', drop);
+  sw.addEventListener('click', (e) => { const far = Math.abs(moved); const room = sw.clientWidth - knob.offsetWidth - 12; moved = 0; if (far < 6 || far > room * 0.45) flip({ currentTarget: sw, preventDefault() {} }); else e.preventDefault(); });
+  if (!on) return h('div', { class: 'duty' }, sw);
+  const kmEl = h('b', { text: `${Number(d.session_km).toFixed(1)} km` });
+  const timer = setInterval(async () => { try { const n = await api('/api/duty'); if (n.on_duty) kmEl.textContent = `${Number(n.session_km).toFixed(1)} km`; } catch { /* offline */ } }, 20000);
+  onCleanup(() => clearInterval(timer));
+  return h('div', { class: 'duty on' }, sw, h('div', { class: 'duty-nums' },
+    h('div', {}, h('b', { text: inr(d.today.earned) }), h('span', { text: 'earned today' })), h('div', {}, kmEl, h('span', { text: 'this ride' })), h('div', {}, h('b', { text: String(d.today.visits) }), h('span', { text: d.today.visits === 1 ? 'visit' : 'visits' }))),
+  tracker.native ? null : h('p', { class: 'hint', text: 'Keep this page open while you ride. The Android app also works with the screen off.' }));
 }
 
 // ---------- maps (Google Maps when configured — see mapkit.js) ----------
@@ -153,57 +154,39 @@ function directionsLink(to) {
   return `https://www.google.com/maps/dir/?api=1&travelmode=two-wheeler&destination=${encodeURIComponent(`${to.lat},${to.lng}`)}`;
 }
 
-// Agent's own map: me + shops, road route + ETA to the nearest shop (like Ola/Rapido).
+// Agent's own map: me and the shops, with the way to the nearest one.
 function agentMap(el, shops) { whenMounted(el, () => drawAgentMap(el, shops).catch((e) => console.warn(e))); }
+let agentMapNow = null;
 async function drawAgentMap(el, shops) {
-  const me = state.pos;
-  const located = shops.filter((s) => s.lat != null);
-  if (!me && !located.length) { el.classList.add('hidden'); return; }
-  el.classList.remove('hidden');
-  const canvas = h('div', { class: 'map-canvas' }); const chip = h('div', { class: 'eta-chip hidden' });
-  el.replaceChildren(canvas, chip);
-  const map = await newMap(canvas, me ? [me.lat, me.lng] : [located[0].lat, located[0].lng], 15);
-  const pts = [];
-  for (const s of located) {
-    map.addShop(s, { onClick: () => document.getElementById('shop-' + s.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }) });
-    pts.push([s.lat, s.lng]);
+  const me = state.pos; const located = shops.filter((s) => s.lat != null);
+  if (agentMapNow) { agentMapNow(); agentMapNow = null; }
+  if (!me && !located.length) return;
+  const canvas = h('div', { class: 'map-canvas' }); el.replaceChildren(canvas);
+  const map = await mapkit.create(canvas, me ? [me.lat, me.lng] : [located[0].lat, located[0].lng], 16);
+  let unsub = () => {}; let gone = false;
+  const close = () => { if (gone) return; gone = true; unsub(); map.remove(); };
+  agentMapNow = close; onCleanup(() => { close(); if (agentMapNow === close) agentMapNow = null; });
+  for (const s of located) map.addShop(s, { onClick: () => { location.hash = '#/shop/' + s.id; } });
+  if (!me) { map.fit(located.map((s) => [s.lat, s.lng]), 16); return; }
+  const meMarker = map.addPerson([me.lat, me.lng], 'You', 'me'); const target = located[0]; // nearest first
+  let from0 = null; let at0 = 0;
+  async function drawRoute(from) {
+    // Ask for a new route only after moving 300 m or a minute: keeps Google costs low.
+    if (!target || (from0 && (haversine(from0, from) < 300 && Date.now() - at0 < 60000))) return;
+    from0 = from; at0 = Date.now();
+    try { await map.route([from.lat, from.lng], [target.lat, target.lng]); } catch (e) { console.warn('route', e); }
   }
-  if (me) {
-    const meMarker = map.addPerson([me.lat, me.lng], 'You', 'me');
-    pts.push([me.lat, me.lng]);
-    const target = located[0]; // list is sorted nearest first
-    let routedFrom = null; let routedAt = 0;
-    async function drawRoute(from) {
-      if (!target) return;
-      // Re-ask for a route only after moving 300 m or 1 minute — keeps Google costs low.
-      if (routedFrom && haversine(routedFrom, from) < 300 && Date.now() - routedAt < 60000) return;
-      routedFrom = from; routedAt = Date.now();
-      try {
-        const r = await map.route([from.lat, from.lng], [target.lat, target.lng]);
-        chip.replaceChildren(h('div', {}, r.minutes != null ? h('strong', {}, `🛵 ${r.minutes} min`) : h('strong', {}, '📍 Nearest'),
-          r.minutes != null ? ` · ${r.km.toFixed(1)} km` : ` · ${r.km.toFixed(1)} km away`,
-          h('div', { class: 'small muted' }, `to ${target.name}`)),
-          h('a', { class: 'btn primary', href: directionsLink(target), target: '_blank', rel: 'noopener' }, 'Navigate'));
-        chip.classList.remove('hidden');
-      } catch (e) { console.warn('route', e); }
-    }
-    drawRoute(me);
-    onCleanup(tracker.subscribe((p) => { meMarker.setPosition([p.lat, p.lng]); drawRoute(p); }));
-  }
-  if (pts.length > 1) map.fit(pts, 16);
+  drawRoute(me);
+  unsub = tracker.subscribe((p) => { meMarker.setPosition([p.lat, p.lng]); drawRoute(p); });
+  map.fit([[me.lat, me.lng], ...located.slice(0, 8).map((s) => [s.lat, s.lng])], 17);
 }
 
-// ---------- owner: live map ----------
-async function renderLive() {
-  const data = await api('/api/live');
-  const mapEl = h('div', { class: 'map map-live' });
-  const panel = h('div', { class: 'live-panel' });
-  const feed = h('ul', { class: 'feed small' });
-  const trafficBtn = mapkit.isGoogle() ? h('button', { type: 'button', class: 'mini traffic-btn', 'aria-pressed': 'false' }, '🚦 Traffic') : null;
-  put(h('div', { class: 'live-head' }, h('h1', {}, 'Live map ', h('span', { class: 'live-badge' }, 'LIVE'), trafficBtn),
-    h('p', { class: 'small muted' }, 'Agents appear when they go on duty. Orange = to visit · Green = lead · Amber = call back · Grey = not interested.')),
-  h('div', { class: 'live-grid' }, mapEl, h('div', {}, panel, h('h3', { class: 'feed-title' }, 'Activity'), feed)));
+// ---------- owner: live map (part of the Today page) ----------
+function livePanel(data) {
+  const mapEl = h('div', { class: 'livemap' }); const panel = h('div', { class: 'agents' }); const feed = h('ul', { class: 'feed' });
+  const trafficBtn = mapkit.isGoogle() ? h('button', { type: 'button', class: 'chip traffic', 'aria-pressed': 'false' }, 'Traffic') : null;
   whenMounted(mapEl, () => startLiveMap(mapEl, panel, feed, data, trafficBtn).catch((e) => toast(e.message, true)));
+  return { mapEl: h('div', { class: 'livewrap' }, mapEl, trafficBtn), panel, feed };
 }
 async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
   const map = await newMap(mapEl);
@@ -212,7 +195,7 @@ async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
     trafficBtn.setAttribute('aria-pressed', String(on)); map.setTraffic(on);
   });
   const shopLayer = new Map();
-  for (const s of data.shops) shopLayer.set(s.id, map.addShop(s, { title: `${s.name} · ${s.area}` }));
+  for (const s of data.shops) shopLayer.set(s.id, map.addShop(s, { title: s.name }));
   const agents = new Map(); // agent_id → { marker, trail, info }
   const bounds = [];
 
@@ -221,7 +204,7 @@ async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
     if (!e) {
       const pos = a.last ? [a.last.lat, a.last.lng] : null;
       if (!pos) { agents.set(a.agent_id, { info: a }); return; }
-      const trail = map.addLine(a.trail?.length ? a.trail : [pos], { color: '#1a73e8', weight: 5 });
+      const trail = map.addLine(a.trail?.length ? a.trail : [pos], { color: '#1b3fd6', weight: 5 });
       const marker = map.addPerson(pos, a.name.split(' ')[0]);
       e = { marker, trail, info: a }; agents.set(a.agent_id, e); bounds.push(pos);
     }
@@ -229,16 +212,14 @@ async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
   }
   function drawPanel() {
     const list = [...agents.values()].map((e) => e.info);
-    panel.replaceChildren(h('h3', {}, `${list.length} on duty`),
-      ...(list.length ? list.map((a) => h('button', { type: 'button', class: 'agent-row', onclick: () => {
-        const e = agents.get(a.agent_id); if (e?.marker) map.flyTo(e.marker.getPosition(), 16);
-      } }, h('span', { class: 'live-dot' }), h('div', {}, h('strong', { text: a.name }),
-        h('span', { class: 'small muted' }, ` ${a.agent_type || ''} · ${a.km ?? 0} km · ${a.visits ?? 0} visits · ${inr.format(a.earned || 0)}`),
-        a.last ? h('div', { class: 'small muted' }, `seen ${ago(a.last.at)}${a.last.accuracy ? ` · ±${a.last.accuracy} m` : ''}`) : h('div', { class: 'small muted' }, 'waiting for GPS…'))))
-        : [h('p', { class: 'muted small' }, 'Nobody is on duty right now.')]));
+    panel.replaceChildren(h('h2', { text: list.length ? `${list.length} on duty now` : 'Nobody is on duty' }),
+      ...list.map((a) => h('button', { type: 'button', class: 'agent', onclick: () => {
+        const e = agents.get(a.agent_id); if (e?.marker) { map.flyTo(e.marker.getPosition(), 16); mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+      } }, h('span', { class: 'live' }), h('span', { class: 'grow' }, h('b', { text: a.name }),
+        h('small', { text: a.last ? `Seen ${ago(a.last.at)}` : 'Waiting for GPS' })), h('span', { class: 'right' }, h('b', { text: inr(a.earned || 0) }), h('small', { text: `${a.km ?? 0} km, ${a.visits ?? 0} visits` })))));
   }
   function log(text) {
-    feed.prepend(h('li', { class: 'feed-item' }, h('time', {}, new Date().toLocaleTimeString('en-IN', { timeStyle: 'short' })), ' ', text));
+    feed.prepend(h('li', {}, h('time', {}, new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })), text));
     while (feed.children.length > 30) feed.lastChild.remove();
   }
   data.agents.forEach(upsertAgent); drawPanel();
@@ -246,7 +227,7 @@ async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
   map.fit([...bounds, ...shopPts].slice(0, 500), 15);
 
   // Live updates over Server-Sent Events.
-  const es = new EventSource('/api/live/stream');
+  const es = phone ? phone.stream('/api/live/stream') : new EventSource('/api/live/stream');
   onCleanup(() => es.close());
   es.addEventListener('location', (ev) => {
     const p = JSON.parse(ev.data); const e = agents.get(p.agent_id);
@@ -275,11 +256,10 @@ async function startLiveMap(mapEl, panel, feed, data, trafficBtn) {
     const status = b.outcome === 'interested' ? 'lead' : b.outcome === 'not_interested' ? 'not_interested' : 'visited';
     if (m) { m.setStatus(status); m.flash(); }
     const who = agents.get(b.agent_id)?.info.name || 'An agent';
-    log(`${who} submitted ${shop ? shop.name : 'a visit'} — ${b.outcome.replace('_', ' ')}`);
-    if (b.outcome === 'interested') toast(`🎉 New lead: ${shop ? shop.name : ''}`);
+    log(`${who} visited ${shop ? shop.name : 'a shop'}: ${t(b.outcome).toLowerCase()}`);
+    if (b.outcome === 'interested') toast(`${shop ? shop.name : 'A shop'} said yes`);
   });
   const tick = setInterval(drawPanel, 30000); onCleanup(() => clearInterval(tick));
 }
 function ago(ms) { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; }
 
-VIEWS.live = renderLive;

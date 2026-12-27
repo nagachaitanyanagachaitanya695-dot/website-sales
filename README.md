@@ -1,8 +1,8 @@
 # Website Sales — field-sales app (India)
 
-Admins add businesses by **city and area**, field agents see the **shops near them**, get **directions**,
-ask the owner **two questions** (budget → package), and submit. Each submission becomes a **booking/lead**
-with a written **summary for the owner**. **No real message is ever sent until the owner approves it.**
+For selling websites to shops that **don't have one**. The app finds shops around the field agent with no website listed,
+gives **directions**, shows the shop owner a sample site with their own name on it, asks **budget → package**, and saves a
+**lead** with a written **summary for the owner**. **No real message is ever sent until the owner approves it.**
 
 - Country: India · Currency: INR (₹, Indian digit grouping) · Language: English (Hindi slots ready in `public/i18n.js`)
 - Zero npm dependencies: Node.js ≥ 22.5 built-in HTTP server + built-in SQLite; the Leaflet map library is bundled in `public/vendor`. No API keys needed to run.
@@ -13,21 +13,28 @@ with a written **summary for the owner**. **No real message is ever sent until t
 |---|---|
 | **Owner** (you) | Everything below, plus: read all booking summaries, approve/reject/edit every outgoing message, add admins |
 | **Admin** | Add businesses (form, Google Maps link, "use my location", or CSV paste), assign shops to agents, add field agents |
-| **Field agent** (staff or freelancer) | See nearby shops sorted by distance, open directions, run the visit, see their own visits |
+| **Field agent** (staff or freelancer) | See nearby shops without a website, add ones they spot, open directions, run the visit, see their own visits and earnings |
+
+## Only shops without a website
+
+- Shops come from **OpenStreetMap** (free, no key): shops, restaurants, clinics and so on within the chosen distance that list no website. Chains are left out.
+  The search point is rounded to about 500 m, so the agent's exact position is not sent.
+- The map can be out of date. The agent confirms at the counter: **They already have a website** removes the shop from everyone's list.
+- Agents and admins can add shops. The form asks "Do they have a website?" and refuses shops that do.
+  A visit to a shop the agent added is marked for the owner to check before paying.
+- Small areas may have few shops on OpenStreetMap; add those by hand.
 
 ## The visit flow (agent)
 
-1. **Nearby** — shops within 1–25 km of the agent's GPS, nearest first (falls back to city/area lists if GPS is off).
-2. **Directions** — opens Google Maps navigation to the shop (deep link, no API key).
-3. **Start visit**
-   - **Question 1 — "What is your budget?"** Pick a band (Under ₹10,000 … Above ₹1,00,000, Not sure) or type an exact amount.
-   - **Question 2 — "Which package?"** Website · WhatsApp Bot · Call Answering. Each card shows price and a ✓ *Fits budget* / *Above budget* tag.
-   - Optional owner name, mobile, notes, follow-up date.
-4. **Submit booking** (or *Call back later* / *Not interested*). The app records where the agent was (distance from shop) as a light check that the visit happened.
+1. **Shops**: map and list of shops without a website, nearest first. **Slide to start work** goes on duty.
+2. **Directions** opens Google Maps navigation (deep link, no API key).
+3. **I am at the shop**, then four steps: show the sample website, ask the budget, choose a package, save the contact.
+   *Call back later* and *They said no* are always one tap away. The phone's back button goes one step back.
+4. The app records how far the agent was from the shop, as a light check that the visit happened.
 
 ## What you (owner) get
 
-- **Bookings** tab: today's visits, leads, wins, open pipeline (₹, year-1 value), and every booking's summary, e.g.
+- **Leads** tab: today's visits, leads, wins, open pipeline (₹, year-1 value), and every booking's summary, e.g.
 
   ```
   New field visit — Interested
@@ -39,7 +46,7 @@ with a written **summary for the owner**. **No real message is ever sent until t
   Agent: Ravi (freelancer)
   Agent was 12 m from the shop when submitting
   ```
-- **Approvals** tab: every real message waits here as *pending approval*:
+- **Approve** tab: every real message waits here as *pending approval*:
   - the booking summary to **your** WhatsApp (only if `OWNER_WHATSAPP` is set), and
   - a thank-you/follow-up to the **shop owner** (when the agent captured their mobile).
 
@@ -48,18 +55,18 @@ with a written **summary for the owner**. **No real message is ever sent until t
 
 ## Live tracking (Ola / Rapido style)
 
-- Agents tap **GO ON DUTY**. While on duty their phone sends GPS every ~15 s (points are queued if the network drops).
-- The owner's **Live map** shows each agent as a moving dot with their trail, km travelled, visits and earnings today,
-  plus an activity feed (went on duty, submitted a visit, new lead 🎉). Updates arrive instantly (Server-Sent Events).
+- Agents **slide to start work**. While on duty their phone sends GPS every ~15 s (points are queued if the network drops).
+- The owner's **Today** page shows each agent as a moving dot with their trail, km travelled, visits and earnings today,
+  plus an activity feed (went on duty, submitted a visit, new lead). Updates arrive instantly (Server-Sent Events).
 - Location is recorded **only while on duty** and deleted after 30 days.
 - ⚠ It's a website, not an installed app: phones pause websites in the background, so agents should keep the page
-  open while riding (the app asks the phone to keep the screen on). True background tracking needs an Android app — a possible next step.
+  open while riding (the app asks the phone to keep the screen on). The Android app keeps tracking with the screen off.
 
 ### Google Maps
 
 Set the secret `GOOGLE_MAPS_API_KEY` and every map becomes a real Google Map:
-- **Agent:** road route to the nearest shop with an Ola-style chip — "🛵 8 min · 2.1 km to Glow Salon" — and a **Navigate** button that opens Google Maps turn-by-turn (two-wheeler mode).
-- **Owner:** live agents on Google Maps with a **🚦 Traffic** toggle.
+- **Agent:** road route to the nearest shop on the map; the arrow button opens Google Maps turn-by-turn (two-wheeler mode).
+- **Owner:** live agents on Google Maps with a **Traffic** toggle.
 
 Setup (≈10 minutes, needs a Google Cloud account with billing on):
 1. Google Cloud Console → create a project → enable **Maps JavaScript API** and **Directions API**.
@@ -83,20 +90,20 @@ Calculated automatically for every visit and frozen at that moment (settings cha
 | **Commission when you mark the booking Won** | **10% of the setup fee** (₹1,000 on a website) | freelancers |
 
 Checks: the agent must submit **within 300 m of the shop**, otherwise the visit pays ₹0 and shows "needs review" (you can set the amount by hand).
-GPS jumps faster than 120 km/h are ignored. Per-visit caps: 15 km, 60 min. Change all of this in **Settings**.
+GPS jumps faster than 120 km/h are ignored. Per-visit caps: 15 km, 60 min. Change all of this in **More → Pay rates**.
 **Payouts** shows what each agent is owed; pay them by UPI/cash, then press *Mark paid* to record it.
 
 ## Only people who can close deals
 
-- Agents can't sign up on their own. They apply at **`/#/join`** (with an earnings calculator), and only the owner can approve them.
+- Agents can't sign up on their own. They apply at **`/#/join`** (with the pay rates), and only the owner can approve them.
 - Pay is weighted toward results: commission on signed shops is much bigger than visit pay.
 - Team shows each agent's **close rate**; agents below the minimum (default 10% after 20 visits) are flagged for review.
 
-## Animations & 3D
+## Design
 
-Draggable 3D package cube on the login page (tilt your phone too), 3D tilt cards with light glare, staggered entrances,
-count-up numbers, button ripples, gliding map markers, confetti when a shop says yes. All pure CSS/JS, light on budget phones,
-and switched off automatically for people who set "reduce motion" on their phone.
+Hand-painted Indian shop signs: enamel blue, marigold, Baloo 2 and Mukta (both also cover Hindi). Shops are drawn as little shopfronts
+whose signboard stays blank until the owner says yes, then it is painted with the shop's name. The sample website is on a 3D phone the
+agent can turn with a finger. Motion is switched off for people who set "reduce motion". Fonts are under the OFL, icons are Lucide (ISC).
 
 ## Package menu & prices
 
@@ -122,7 +129,7 @@ npm test
 1. Railway → **New Project → Deploy from GitHub repo** → `website-sales`. `railway.json` and `Dockerfile` set up the rest.
 2. **Variables**: add `OWNER_PHONE` (your 10-digit mobile) and `OWNER_PIN` (4–8 digits, not an easy one).
 3. Right-click the service → **Attach volume**, mount path `/data`. Your bookings live here. The app refuses to start without it.
-4. **Settings → Networking → Generate Domain**. That `https://…` address is what agents type in the Android app.
+4. **Settings → Networking → Generate Domain**. Build the team version of the Android app with that `https://…` address (see below).
 
 Other hosts: run the `Dockerfile` with a permanent disk, set `DATABASE_FILE` to a path on it, and set `TRUST_PROXY=1`.
 If `SESSION_SECRET` is not set, the app makes one and keeps it beside the database.
@@ -146,6 +153,6 @@ Add translations under `hi` in `public/i18n.js`; missing keys fall back to Engli
 
 ## Android app for field agents
 
-`android-app/` wraps this website in an Android app (Capacitor) whose GPS keeps running with the
-screen off while an agent is on duty. Build it with `APP_SERVER_URL=https://your-site.in npm run build:debug`.
+`android-app/` builds the Android app. By default it **works by itself** on one phone, with no server.
+For a team, build it with `APP_SERVER_URL=https://your-site.in`, so everyone shares the same data.
 Full steps, phone battery settings and the Play Store checklist are in [android-app/README.md](android-app/README.md).

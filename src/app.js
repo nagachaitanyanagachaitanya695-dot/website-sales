@@ -9,13 +9,14 @@ const { makeOutbox, pickAdapter } = require('./messaging');
 const { makeSettings, costPerKm } = require('./settings');
 const { computeVisitPay, commissionFor, trailKm } = require('./pay');
 const { makeTracking } = require('./tracking');
+const { makeDiscovery } = require('./discover');
 
 const DEFAULT_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const DEFAULT_ATTRIBUTION = '&copy; OpenStreetMap contributors';
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 // Google Maps needs its own domains (Google's published allowlist). They are only allowed when a Google key is configured.
 const GOOGLE_CSP = {
   script: 'https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com blob:',
@@ -55,7 +56,7 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-function createApp({ db, env = process.env, adapter } = {}) {
+function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   const sessions = makeSessions(env.SESSION_SECRET);
   const outbox = makeOutbox(db, adapter || pickAdapter(env));
   const ownerWhatsApp = normalizePhone(env.OWNER_WHATSAPP);
@@ -63,6 +64,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
   const applyHits = new Map();
   const settings = makeSettings(db);
   const tracking = makeTracking(db);
+  const discovery = makeDiscovery(db, { env, fetchImpl });
   tracking.prune();
   setInterval(() => tracking.prune(), 6 * 3600000).unref();
   const tileUrl = env.MAP_TILE_URL || DEFAULT_TILES;
@@ -168,11 +170,34 @@ function createApp({ db, env = process.env, adapter } = {}) {
     return out;
   }
 
-  route('POST', /^\/api\/businesses$/, ['owner', 'admin'], ({ body, user }) => {
+  // This app is only for shops WITHOUT a website, so a shop that has one is never added.
+  route('POST', /^\/api\/businesses$/, ['owner', 'admin', 'agent'], ({ body, user }) => {
+    if (body.has_website === true || body.has_website === 'yes') throw bad('This shop already has a website, so there is no need to visit it.');
     const b = readBusinessInput(body);
-    const r = db.prepare(`INSERT INTO businesses (name, category, owner_name, phone, address, city, area, lat, lng, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(b.name, b.category, b.owner_name, b.phone, b.address, b.city, b.area, b.lat, b.lng, user.id);
+    if (user.role === 'agent' && b.lat === null) throw bad('Stand at the shop and turn on location, so the shop goes on the map');
+    if (b.lat !== null) {
+      const twin = db.prepare('SELECT lat, lng FROM businesses WHERE lower(name) = lower(?) AND lat IS NOT NULL').all(b.name)
+        .some((x) => distanceMeters(x.lat, x.lng, b.lat, b.lng) < 80);
+      if (twin) throw new HttpError(409, 'This shop is already in the app');
+    }
+    const r = db.prepare(`INSERT INTO businesses (name, category, owner_name, phone, address, city, area, lat, lng, created_by, source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(b.name, b.category, b.owner_name, b.phone, b.address, b.city, b.area, b.lat, b.lng, user.id, user.role === 'agent' ? 'agent' : 'owner');
     return { business: db.prepare('SELECT * FROM businesses WHERE id = ?').get(r.lastInsertRowid) };
+  });
+
+  // Look on the open map for shops around the agent that list no website, and add the new ones.
+  route('POST', /^\/api\/businesses\/discover$/, ['owner', 'admin', 'agent'], ({ body, user }) => {
+    const lat = num(body.lat); const lng = num(body.lng);
+    if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw bad('Turn on location first');
+    return discovery.find({ lat, lng, radiusM: (num(body.radius_km) || 2) * 1000, user });
+  });
+
+  // The agent is at the counter and learns the shop already has a website: take it off everyone's list.
+  route('POST', /^\/api\/businesses\/(\d+)\/has-website$/, ['owner', 'admin', 'agent'], ({ params, user }) => {
+    const b = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(params[0]));
+    if (!b || (user.role === 'agent' && b.assigned_to && b.assigned_to !== user.id)) throw new HttpError(404, 'Business not found');
+    db.prepare('UPDATE businesses SET has_website = 1 WHERE id = ?').run(b.id);
+    return { ok: true };
   });
 
   // Bulk add: CSV lines "name,category,phone,address,area,city,lat,lng" (header optional).
@@ -271,7 +296,11 @@ function createApp({ db, env = process.env, adapter } = {}) {
     const radiusKm = Math.min(num(query.get('radius_km')) || 5, 50);
     const city = str(query.get('city')) || (lat === null ? user.city : null);
     const area = str(query.get('area'));
-    const where = [`b.status IN ('new','visited')`]; const args = [];
+    const where = [`b.status IN ('new','visited')`, 'b.has_website = 0']; const args = [];
+    if (lat !== null && lng !== null) { // only rows near the agent, so a big city list stays fast
+      const dLat = radiusKm / 110; const dLng = dLat / Math.max(Math.cos((lat * Math.PI) / 180), 0.1);
+      where.push('(b.lat IS NULL OR (b.lat BETWEEN ? AND ? AND b.lng BETWEEN ? AND ?))'); args.push(lat - dLat, lat + dLat, lng - dLng, lng + dLng);
+    }
     if (user.role === 'agent') { where.push('(b.assigned_to IS NULL OR b.assigned_to = ?)'); args.push(user.id); }
     if (city) { where.push('b.city = ?'); args.push(city); }
     if (area) { where.push('b.area = ?'); args.push(area); }
@@ -333,6 +362,10 @@ function createApp({ db, env = process.env, adapter } = {}) {
       here: k.agent_lat !== null && k.agent_lng !== null ? { lat: k.agent_lat, lng: k.agent_lng } : null,
       distanceFromShopM: k.distance_m, outcome, contactPhone: k.contact_phone,
     }) : { at_shop: null, travel_km: null, travel_minutes: null, pay_travel: 0, pay_time: 0, pay_visit: 0, pay_bonus: 0, pay_total: 0, pay_note: null };
+    // An agent could type in a shop that does not exist, so point those visits out to the owner before paying.
+    if (user.role === 'agent' && business.source === 'agent' && business.created_by === user.id) {
+      pay.pay_note = [pay.pay_note, 'Agent added this shop — check it is real'].filter(Boolean).join('; ');
+    }
 
     db.exec('BEGIN');
     let bookingId;
@@ -364,7 +397,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
   });
 
   route('GET', /^\/api\/my-bookings$/, ['owner', 'admin', 'agent'], ({ user }) => ({
-    bookings: db.prepare(`SELECT k.*, b.name AS business_name, b.area, b.city FROM bookings k JOIN businesses b ON b.id = k.business_id
+    bookings: db.prepare(`SELECT k.*, b.name AS business_name, b.category, b.area, b.city FROM bookings k JOIN businesses b ON b.id = k.business_id
       WHERE k.agent_id = ? ORDER BY k.id DESC LIMIT 100`).all(user.id),
   }));
 
@@ -417,7 +450,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
   route('POST', /^\/api\/location$/, ['agent'], ({ body, user }) => tracking.addPoints(user, Array.isArray(body.points) ? body.points : [body]));
   route('GET', /^\/api\/live$/, ['owner', 'admin'], () => ({
     agents: tracking.liveSnapshot(),
-    shops: db.prepare('SELECT id, name, area, city, status, lat, lng, assigned_to FROM businesses WHERE lat IS NOT NULL LIMIT 3000').all(),
+    shops: db.prepare('SELECT id, name, area, city, category, status, lat, lng, assigned_to FROM businesses WHERE lat IS NOT NULL AND has_website = 0 LIMIT 3000').all(),
   }));
   route('GET', /^\/api\/live\/stream$/, ['owner', 'admin'], ({ res }) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -431,7 +464,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
     const agentId = user.role === 'agent' ? user.id : num(query.get('agent_id'));
     const rows = db.prepare(`SELECT k.id, k.created_at, k.outcome, k.status, k.package_key, k.travel_km, k.travel_minutes, k.at_shop,
       k.pay_travel, k.pay_time, k.pay_visit, k.pay_bonus, k.pay_commission, k.pay_total, k.pay_note, k.paid_at, k.agent_id,
-      b.name AS business_name, b.area, u.name AS agent_name, u.agent_type
+      b.name AS business_name, b.category, b.area, u.name AS agent_name, u.agent_type
       FROM bookings k JOIN businesses b ON b.id = k.business_id JOIN users u ON u.id = k.agent_id
       WHERE u.role = 'agent' ${agentId ? 'AND k.agent_id = ?' : ''} ORDER BY k.id DESC LIMIT 300`).all(...(agentId ? [agentId] : []));
     const totals = db.prepare(`SELECT u.id AS agent_id, u.name, u.agent_type, COUNT(k.id) AS visits,
@@ -508,7 +541,7 @@ function createApp({ db, env = process.env, adapter } = {}) {
       visits_today: one(`SELECT COUNT(*) AS n FROM bookings WHERE date(created_at, '+330 minutes') = date('now', '+330 minutes')`).n,
       leads_total: one(`SELECT COUNT(*) AS n FROM bookings WHERE outcome='interested'`).n,
       won: one(`SELECT COUNT(*) AS n FROM bookings WHERE status='won'`).n,
-      to_visit: one(`SELECT COUNT(*) AS n FROM businesses WHERE status='new'`).n,
+      to_visit: one(`SELECT COUNT(*) AS n FROM businesses WHERE status='new' AND has_website = 0`).n,
       pending_messages: one(`SELECT COUNT(*) AS n FROM outbox WHERE status='pending_approval'`).n,
       agents_on_duty: one(`SELECT COUNT(*) AS n FROM duty_sessions WHERE ended_at IS NULL`).n,
       unpaid_agent_pay: one(`SELECT COALESCE(SUM(k.pay_total + k.pay_commission), 0) AS n FROM bookings k JOIN users u ON u.id = k.agent_id WHERE u.role = 'agent' AND k.paid_at IS NULL`).n,

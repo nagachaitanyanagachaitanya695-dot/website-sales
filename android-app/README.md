@@ -1,15 +1,20 @@
 # Sales Agent — Android app for field agents
 
-The app opens your hosted website, so agents log in and work exactly as on the web.
-It adds one thing a website cannot do: **GPS keeps running with the screen off** while
-the agent is on duty, so every km of petrol is paid.
+Opens straight into the shops around the agent that have **no website**. There is nothing to connect or type except a name, mobile number and city.
+
+Two ways to build it:
+
+| Build | What it does |
+|---|---|
+| `npm run build:debug` | **Works by itself.** The same rules as the server (`../src`) run inside the app and everything is saved on that phone. Good for one person: they are both the owner and the field agent, and switch views under **Me**. Uninstalling the app deletes the data. |
+| `APP_SERVER_URL=https://your-site.in npm run build:debug` | **For a team.** The app opens your hosted server, so the owner and all agents share the same shops, leads and live map. Agents never see the address. |
 
 How it works:
 - **Going on duty** starts a native foreground service that shows a notification: "On duty — sharing location".
-- **GPS points** go to `/api/location` through native HTTP. Android slows WebView requests after about 5 minutes in the background; native HTTP doesn't.
+- **GPS points** in a team build go to `/api/location` through native HTTP. Android slows WebView requests after about 5 minutes in the background; native HTTP doesn't.
 - **Going off duty** stops the service and removes the notification. The app never tracks off duty.
 - **Offline** points are saved on the phone and sent when the internet comes back.
-- **Website updates** reach agents at once. A new app is needed only when this folder changes.
+- **Updates:** a team build shows website changes at once. A build that works by itself needs a new APK for every change.
 
 ## Build
 
@@ -22,9 +27,7 @@ npm run build:debug
 # → android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-- The app asks for the website address (https) on first open and checks that this website answers there. One APK works for any address.
-- To change it later: hold the app icon → **Change website**, or use the link on the "Can't reach" page.
-- Optional: `APP_SERVER_URL=https://your-site.in npm run build:debug` fixes the address in the app, so agents never see that question.
+- `GOOGLE_MAPS_API_KEY=...` in the build environment switches the by-itself build to Google Maps. A team build uses the key set on the server. Restrict the key in Google Cloud: it can be read out of any app or web page that shows a map.
 - Plain `http://192.168.x.x:3000` works only through `APP_SERVER_URL`, for testing on your own Wi-Fi.
 - Optional variables:
   - `APP_ID`: default `in.websitesales.agent`. **Can't be changed after publishing on Play.**
@@ -35,8 +38,8 @@ npm run build:debug
 
 1. Send `app-debug.apk` to the agent, for example by WhatsApp or Drive.
 2. On the phone, open the file and allow "install unknown apps".
-3. Open the app, type the website address, and log in.
-4. Tap **Go on duty**. Allow **location** and **notifications**.
+3. Open the app, enter a name, mobile number and city, and tap **Find shops near me**.
+4. **Slide to start work**. Allow **location** and **notifications**.
 
 **Phone brands that stop background apps** (Xiaomi, Oppo, Vivo, Realme, Samsung): in
 Settings → Apps → Sales Agent → Battery, choose **No restrictions / Allow background
@@ -59,11 +62,11 @@ activity**. Otherwise some phones pause GPS after a while.
 
 | Path | Purpose |
 |---|---|
-| `capacitor.config.js` | App id/name; optional fixed website address (`APP_SERVER_URL`) |
-| `www/` | Placeholder start page; the build adds `offline.html` (shown when the site can't be reached) |
-| `android/` | Native project: permissions, notification icon and text, notification-permission prompt, first-open address screen (`SetupActivity`) |
-| `scripts/check-config.js` | Refuses a wrong `APP_SERVER_URL`; adds the offline page |
-| `scripts/offline.template.html` | The offline page, self-contained so it shows even when the site is down |
+| `capacitor.config.js` | App id/name; optional team server (`APP_SERVER_URL`) |
+| `engine/` | Runs `../src` inside the app: SQLite (sql.js), small stand-ins for Node modules, saving to the phone |
+| `scripts/build-web.js` | Fills `www/` from `../public`, plus the engine or the offline page |
+| `scripts/offline.template.html` | Shown by a team build when the server can't be reached |
+| `android/` | Native project: permissions, icon, notification text |
 
 The app logic itself is the website's `public/map.js` (`nativeApp` + `tracker`): it uses the native GPS
 service when it runs inside the app, and the browser's GPS otherwise.

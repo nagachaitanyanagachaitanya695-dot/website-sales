@@ -34,13 +34,15 @@ function normalizePhone(raw) {
   return /^[6-9]\d{9}$/.test(d) ? d : null;
 }
 
+const toUrl = (b64) => b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
 function makeSessions(secret) {
   if (!secret || secret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters');
-  const sign = (payload) => crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const sign = (payload) => toUrl(crypto.createHmac('sha256', secret).update(payload).digest('base64'));
   return {
     issue(userId, ver = 0) {
       const exp = Date.now() + SESSION_DAYS * 86400000;
-      const payload = Buffer.from(JSON.stringify({ uid: userId, v: ver, exp })).toString('base64url');
+      const payload = toUrl(Buffer.from(JSON.stringify({ uid: userId, v: ver, exp })).toString('base64'));
       return `${payload}.${sign(payload)}`;
     },
     read(token) {
@@ -49,7 +51,7 @@ function makeSessions(secret) {
       const good = sign(payload);
       if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
       try {
-        const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+        const data = JSON.parse(Buffer.from(payload, 'base64').toString());
         return data.exp > Date.now() ? data : null;
       } catch { return null; }
     },

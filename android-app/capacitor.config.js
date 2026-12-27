@@ -1,5 +1,5 @@
-// The app opens your hosted website, so agents always get the latest version without an app update.
-// Set APP_SERVER_URL when building, e.g.  APP_SERVER_URL=https://sales.example.in npm run build:debug
+// Without APP_SERVER_URL the whole app is inside the APK and works on the phone by itself.
+// With it, e.g.  APP_SERVER_URL=https://sales.example.in npm run build:debug, every agent's app opens that shared server.
 const url = process.env.APP_SERVER_URL || '';
 const http = url.startsWith('http://');
 
@@ -7,7 +7,7 @@ const http = url.startsWith('http://');
 module.exports = {
   appId: process.env.APP_ID || 'in.websitesales.agent',
   appName: process.env.APP_NAME || 'Sales Agent',
-  webDir: 'www', // small offline page, shown only if the site cannot be reached
+  webDir: 'www', // filled by scripts/build-web.js
   server: url ? {
     url,
     cleartext: http, // plain http only for testing on your Wi-Fi; use https for real agents

@@ -14,13 +14,6 @@
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
     </style>
-
-
-    <style name="AppTheme.Setup" parent="Theme.AppCompat.NoActionBar">
-        <item name="colorAccent">#F97316</item>
-        <item name="android:windowBackground">@color/setup_background</item>
-    </style>
-
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
     </style>

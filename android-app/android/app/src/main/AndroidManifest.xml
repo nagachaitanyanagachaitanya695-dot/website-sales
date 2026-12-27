@@ -22,24 +22,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
-            <!-- Hold the app icon → "Change website" -->
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-        </activity>
-
-        <!-- Opened by the app itself, the icon shortcut, or the "Change website address" link on the offline page.
-             It ignores anything in the link: a new address must be typed by hand. -->
-        <activity
-            android:name=".SetupActivity"
-            android:exported="true"
-            android:label="@string/title_activity_main"
-            android:theme="@style/AppTheme.Setup"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="salesagent" android:host="setup" />
-            </intent-filter>
         </activity>
 
         <!-- Only this app may start the GPS service (the plugin ships it exported). -->

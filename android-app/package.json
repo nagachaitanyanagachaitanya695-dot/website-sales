@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Android app for field agents: opens the website and shares location in the background while on duty.",
   "scripts": {
-    "sync": "node scripts/check-config.js && cap sync android",
+    "sync": "node scripts/build-web.js && cap sync android",
     "build:debug": "npm run sync && cd android && ./gradlew assembleDebug",
     "build:release": "npm run sync && cd android && ./gradlew bundleRelease"
   },
@@ -14,6 +14,13 @@
     "@capacitor/core": "^8.6.3"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3"
+    "@capacitor/cli": "^8.6.3",
+    "@fontsource/baloo-2": "^6.0.1",
+    "@fontsource/mukta": "^6.0.0",
+    "@noble/hashes": "^2.5.1",
+    "buffer": "^6.0.3",
+    "esbuild": "^0.28.2",
+    "lucide-static": "^1.96.0",
+    "sql.js": "^1.17.0"
   }
 }

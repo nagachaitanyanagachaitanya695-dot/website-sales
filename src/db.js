@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS outbox (
 `;
 
 const CREATE_EXTRA = `
+CREATE TABLE IF NOT EXISTS map_searches (cell TEXT PRIMARY KEY, radius_m INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS duty_sessions (
   id INTEGER PRIMARY KEY,
@@ -105,6 +106,12 @@ const BOOKING_PAY_COLUMNS = {
   pay_note: 'TEXT', paid_at: 'TEXT',
 };
 
+const BUSINESS_COLUMNS = {
+  has_website: 'INTEGER NOT NULL DEFAULT 0', // 1 = already has a website, so nobody needs to visit
+  source: 'TEXT',                            // 'map' (found automatically), 'agent' or 'owner' (typed in)
+  source_ref: 'TEXT',                        // map id, so the same shop is never added twice
+};
+
 function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -115,6 +122,11 @@ function openDb(file) {
   for (const [col, type] of Object.entries(BOOKING_PAY_COLUMNS)) {
     if (!have.has(col)) db.exec(`ALTER TABLE bookings ADD COLUMN ${col} ${type}`);
   }
+  const bizCols = new Set(db.prepare('PRAGMA table_info(businesses)').all().map((c) => c.name));
+  for (const [col, type] of Object.entries(BUSINESS_COLUMNS)) {
+    if (!bizCols.has(col)) db.exec(`ALTER TABLE businesses ADD COLUMN ${col} ${type}`);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_biz_source ON businesses(source_ref) WHERE source_ref IS NOT NULL');
   const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
   // Bumped whenever a PIN changes or an account is switched off: every old login for that person stops working.
   if (!userCols.has('session_ver')) db.exec('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0');
