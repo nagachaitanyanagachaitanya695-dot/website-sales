@@ -1,6 +1,8 @@
 // Runs the real server code (src/) inside the app, so it opens straight away with no website or server to set up.
 // Everything is kept on this phone. When the app is built with APP_SERVER_URL this file is not included at all.
-import initSqlJs from 'sql.js/dist/sql-wasm-inline.js';
+// Keep sql.js at 1.8: newer ones need BigInt in WebAssembly, which old phones (Android WebView 83) do not have.
+import initSqlJs from 'sql.js/dist/sql-wasm.js';
+import wasmBinary from 'sql.js/dist/sql-wasm.wasm';
 import { setSql, opened } from './sqlite.js';
 import { Buffer } from 'buffer/';
 import dbModule from '../../src/db.js';
@@ -43,7 +45,7 @@ function start() {
 }
 
 const ready = (async () => {
-  setSql(await initSqlJs());
+  setSql(await initSqlJs({ wasmBinary: wasmBinary.buffer }));
   secret = await load('secret');
   if (!secret) { secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex'); await save('secret', secret); }
   const bytes = await load('db');

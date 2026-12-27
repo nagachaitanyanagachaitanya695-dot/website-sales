@@ -10,10 +10,13 @@ async function renderShops() {
   const list = h('div', { class: 'shops' }, [0, 1, 2].map(() => h('div', { class: 'ghost' })));
   const isAgent = state.user.role === 'agent';
   let shown = null; let run = 0;
+  // Until the phone knows where it is, show the shops around the last known place. Never used as proof of a visit.
+  let here = state.pos; try { here = here || JSON.parse(localStorage.getItem('lastPos')); } catch { /* none saved */ }
 
   async function load({ look } = {}) {
     const mine = ++run;
-    if (!state.pos) {
+    here = state.pos || here;
+    if (!here) {
       title.textContent = 'Where are you?';
       mapBox.classList.add('nolocation');
       list.replaceChildren(empty('Turn on location', 'The app uses your location to find shops around you that have no website.',
@@ -21,7 +24,7 @@ async function renderShops() {
       return;
     }
     mapBox.classList.remove('nolocation');
-    const q = `/api/nearby?lat=${state.pos.lat}&lng=${state.pos.lng}&radius_km=${state.radius}`;
+    const q = `/api/nearby?lat=${here.lat}&lng=${here.lng}&radius_km=${state.radius}`;
     const show = async (final) => {
       const { businesses } = await api(q);
       if (mine !== run || !list.isConnected) return;
@@ -33,11 +36,11 @@ async function renderShops() {
         list.replaceChildren(empty('Nothing within ' + state.radius + ' km', 'Search a bigger area, or add a shop you can see that has no website.', h('a', { class: 'btn primary', href: '#/add' }, icon('plus'), 'Add a shop')));
       }
       const key = businesses.map((b) => b.id + b.status).join();
-      if (key !== shown && (businesses.length || final)) { shown = key; agentMap(mapBox, businesses); }
+      if (key !== shown && (businesses.length || final)) { shown = key; agentMap(mapBox, businesses, here); }
     };
     await show(false);
-    if (look === false) return;
-    try { await post('/api/businesses/discover', { lat: state.pos.lat, lng: state.pos.lng, radius_km: state.radius }); await show(true); }
+    if (look === false || !state.pos) return;
+    try { await post('/api/businesses/discover', { lat: here.lat, lng: here.lng, radius_km: state.radius }); await show(true); }
     catch (e) { await show(true); if (mine === run) toast(e.message, true); }
   }
   async function locate() {
@@ -52,7 +55,7 @@ async function renderShops() {
     h('div', { class: 'sheet-head' }, title,
       chips([[1, '1 km'], [2, '2 km'], [5, '5 km']], state.radius, (v) => { state.radius = v; localStorage.setItem('radius', v); load().catch((e) => toast(e.message, true)); })), list));
   // Show the page at once; the list fills in when the phone knows where it is.
-  setTimeout(async () => { try { if (!state.pos) state.pos = await getPosition(); await load(); } catch (e) { toast(e.message, true); } }, 0);
+  setTimeout(async () => { try { if (!state.pos) { if (here) await load({ look: false }); state.pos = await getPosition(); if (!state.pos && here) toast('Location is off or weak. Showing shops near your last place.', true); } await load(); } catch (e) { toast(e.message, true); } }, 0);
 }
 function shopRow(b, i) {
   return h('article', { class: 'shop' + (i === 0 ? ' first' : ''), id: 'shop-' + b.id },

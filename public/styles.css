@@ -1,12 +1,8 @@
 /* Look: hand-painted Indian shop signs. Enamel blue and marigold, chosen to stay readable in full sun. */
-@font-face { font-family: 'Baloo 2'; font-weight: 600; font-display: swap; src: url(/fonts/baloo-2-latin-600-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Baloo 2'; font-weight: 600; font-display: swap; src: url(/fonts/baloo-2-latin-ext-600-normal.woff2) format('woff2'); unicode-range: U+0100-02AF, U+20A0-20C0; }
-@font-face { font-family: 'Baloo 2'; font-weight: 700; font-display: swap; src: url(/fonts/baloo-2-latin-700-normal.woff2) format('woff2'); }
-@font-face { font-family: 'Baloo 2'; font-weight: 700; font-display: swap; src: url(/fonts/baloo-2-latin-ext-700-normal.woff2) format('woff2'); unicode-range: U+0100-02AF, U+20A0-20C0; }
-@font-face { font-family: Mukta; font-weight: 400; font-display: swap; src: url(/fonts/mukta-latin-400-normal.woff2) format('woff2'); }
-@font-face { font-family: Mukta; font-weight: 400; font-display: swap; src: url(/fonts/mukta-latin-ext-400-normal.woff2) format('woff2'); unicode-range: U+0100-02AF, U+20A0-20C0; }
-@font-face { font-family: Mukta; font-weight: 600; font-display: swap; src: url(/fonts/mukta-latin-600-normal.woff2) format('woff2'); }
-@font-face { font-family: Mukta; font-weight: 600; font-display: swap; src: url(/fonts/mukta-latin-ext-600-normal.woff2) format('woff2'); unicode-range: U+0100-02AF, U+20A0-20C0; }
+@font-face { font-family: 'Baloo 2'; font-weight: 600; font-display: swap; src: url(/fonts/baloo-2-600.woff2) format('woff2'); }
+@font-face { font-family: 'Baloo 2'; font-weight: 700; font-display: swap; src: url(/fonts/baloo-2-700.woff2) format('woff2'); }
+@font-face { font-family: Mukta; font-weight: 400; font-display: swap; src: url(/fonts/mukta-400.woff2) format('woff2'); }
+@font-face { font-family: Mukta; font-weight: 600; font-display: swap; src: url(/fonts/mukta-600.woff2) format('woff2'); }
 :root {
   --blue: #1b3fd6; --ink: #101b4d; --gold: #ffc420; --green: #0a7a4d; --red: #c4212f; --amber: #8a5a00;
   --sky: #e9eefc; --line: #d3dcf5; --soft: #55608f; --nav: 68px; --safe: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
@@ -14,6 +10,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: #fff; color: var(--ink); font: 400 17px/1.45 Mukta, 'Noto Sans', 'Noto Sans Devanagari', system-ui, sans-serif; overflow-x: hidden; }
+body:not([class]) { background: var(--blue); } /* while starting */
 h1, h2, legend, .big-num { font-family: 'Baloo 2', Mukta, sans-serif; margin: 0; line-height: 1.15; overflow-wrap: anywhere; }
 h1 { font-size: 27px; font-weight: 700; } h2 { font-size: 20px; font-weight: 600; }
 p { margin: 0; } b, strong { font-weight: 600; } small { display: block; font-size: 14.5px; color: var(--soft); font-weight: 400; line-height: 1.35; }
@@ -83,7 +80,7 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { font-size: 20px; font-we
 .sheet-head { padding: 18px 0 12px; } .sheet-head h1 { margin-bottom: 12px; font-size: 25px; }
 .slide { width: 100%; height: 64px; border-radius: 32px; background: var(--ink); color: #fff; position: relative; padding: 0 72px; font-size: 19px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .slide:active { transform: none; } .slide .knob { position: absolute; left: 6px; top: 6px; width: 52px; height: 52px; border-radius: 50%; background: var(--gold); color: var(--ink); display: flex; align-items: center; justify-content: center; transition: transform .3s cubic-bezier(.3,.8,.3,1); margin: 0; }
-.slide-text { margin: 0 !important; } .slide.on { background: var(--green); } .slide.on .knob { background: #fff; left: auto; right: 6px; transform: none; }
+.slide-text { margin: 0 !important; } .slide.on { background: var(--green); } .slide.on .knob { background: #fff; left: auto; right: 6px; }
 .duty-nums { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; padding-top: 12px; } .duty-nums b { display: block; font: 600 22px/1.2 'Baloo 2', sans-serif; } .duty-nums span { color: var(--soft); font-size: 14.5px; }
 .shop { display: flex; align-items: center; border-top: 1px solid var(--line); padding: 14px 0; } .shop-main { display: flex; align-items: center; flex: 1; min-width: 0; color: inherit; text-decoration: none; } .shop-main > div { margin: 0 12px; min-width: 0; }
 .shop p { color: var(--soft); line-height: 1.35; } .shop .where b { color: var(--ink); } .shop .where span { margin-left: 10px; } .nav-to { background: var(--sky); color: var(--blue); } .shop.first .nav-to { background: var(--blue); color: #fff; }

@@ -125,16 +125,21 @@ async function dutyBar() {
     if (on) { await tracker.stop(); toast('Off duty. Your location is no longer recorded.'); } else { await tracker.start(); toast('On duty. Your ride now counts towards your pay.'); }
     render();
   });
-  let x0 = null; let moved = 0;
-  sw.addEventListener('pointerdown', (e) => { x0 = e.clientX; moved = 0; sw.setPointerCapture(e.pointerId); });
+  let x0 = null; let moved = 0; let dragged = false;
+  const room = () => sw.clientWidth - knob.offsetWidth - 12;
+  sw.addEventListener('pointerdown', (e) => { x0 = e.clientX; moved = 0; dragged = false; sw.setPointerCapture(e.pointerId); });
   sw.addEventListener('pointermove', (e) => {
     if (x0 === null) return;
-    const room = sw.clientWidth - knob.offsetWidth - 12; moved = on ? Math.max(-room, Math.min(0, e.clientX - x0)) : Math.max(0, Math.min(room, e.clientX - x0));
-    knob.style.transition = 'none'; knob.style.transform = `translateX(${(on ? room : 0) + moved}px)`;
+    moved = on ? Math.max(-room(), Math.min(0, e.clientX - x0)) : Math.max(0, Math.min(room(), e.clientX - x0));
+    if (Math.abs(e.clientX - x0) > 8) dragged = true;
+    knob.style.transition = 'none'; knob.style.transform = `translateX(${moved}px)`;
   });
-  const drop = () => { if (x0 === null) return; x0 = null; knob.style.transition = ''; knob.style.transform = ''; };
-  sw.addEventListener('pointerup', drop); sw.addEventListener('pointercancel', drop);
-  sw.addEventListener('click', (e) => { const far = Math.abs(moved); const room = sw.clientWidth - knob.offsetWidth - 12; moved = 0; if (far < 6 || far > room * 0.45) flip({ currentTarget: sw, preventDefault() {} }); else e.preventDefault(); });
+  const settle = () => { x0 = null; knob.style.transition = ''; knob.style.transform = ''; };
+  const run = () => flip({ currentTarget: sw, preventDefault() {} });
+  // A finger drag sends no click on phones, a mouse drag does: so drags are handled here and clicks only when nothing was dragged.
+  sw.addEventListener('pointerup', () => { if (x0 === null) return; const far = Math.abs(moved) > room() * 0.45; if (dragged && far) { x0 = null; run(); } else settle(); });
+  sw.addEventListener('pointercancel', settle);
+  sw.addEventListener('click', () => { if (dragged) { dragged = false; return; } run(); });
   if (!on) return h('div', { class: 'duty' }, sw);
   const kmEl = h('b', { text: `${Number(d.session_km).toFixed(1)} km` });
   const timer = setInterval(async () => { try { const n = await api('/api/duty'); if (n.on_duty) kmEl.textContent = `${Number(n.session_km).toFixed(1)} km`; } catch { /* offline */ } }, 20000);
@@ -155,10 +160,10 @@ function directionsLink(to) {
 }
 
 // Agent's own map: me and the shops, with the way to the nearest one.
-function agentMap(el, shops) { whenMounted(el, () => drawAgentMap(el, shops).catch((e) => console.warn(e))); }
+function agentMap(el, shops, me) { whenMounted(el, () => drawAgentMap(el, shops, me).catch((e) => console.warn(e))); }
 let agentMapNow = null;
-async function drawAgentMap(el, shops) {
-  const me = state.pos; const located = shops.filter((s) => s.lat != null);
+async function drawAgentMap(el, shops, me) {
+  const located = shops.filter((s) => s.lat != null);
   if (agentMapNow) { agentMapNow(); agentMapNow = null; }
   if (!me && !located.length) return;
   const canvas = h('div', { class: 'map-canvas' }); el.replaceChildren(canvas);

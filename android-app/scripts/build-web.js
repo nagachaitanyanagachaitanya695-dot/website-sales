@@ -24,7 +24,7 @@ fs.rmSync(www, { recursive: true, force: true }); fs.mkdirSync(www, { recursive:
     entryPoints: [f('index.js')], outfile: path.join(www, 'engine.js'), bundle: true, minify: true, format: 'iife', target: 'chrome80',
     alias: { 'node:sqlite': f('sqlite.js'), 'node:crypto': f('crypto.js'), 'node:fs': f('empty.js'), 'node:path': f('empty.js'),
       fs: f('empty.js'), path: f('empty.js'), crypto: f('crypto.js') },
-    inject: [f('globals.js')], define: { __MAPS_KEY__: JSON.stringify(process.env.GOOGLE_MAPS_API_KEY || '') }, logLevel: 'error',
+    inject: [f('globals.js')], define: { __MAPS_KEY__: JSON.stringify(process.env.GOOGLE_MAPS_API_KEY || '') }, logLevel: 'error', loader: { '.wasm': 'binary' },
   });
   const html = path.join(www, 'index.html');
   fs.writeFileSync(html, fs.readFileSync(html, 'utf8').replace('<script src="/compat.js"></script>', '<script src="/compat.js"></script>\n  <script src="/engine.js"></script>'));

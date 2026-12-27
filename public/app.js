@@ -65,12 +65,17 @@ function chips(options, value, onPick) {
 function guard(fn) { return async (e) => { e?.preventDefault?.(); const btn = e?.submitter || (e?.type === 'submit' ? e.target.querySelector('[type=submit]') : e?.currentTarget);
   if (btn && btn.disabled !== undefined) btn.disabled = true;
   try { await fn(e); } catch (err) { toast(err.message, true); } finally { if (btn && btn.disabled !== undefined) btn.disabled = false; } }; }
-function getPosition() {
+function askPosition(options) {
   return new Promise((resolve) => {
-    if (!navigator.geolocation) return resolve(null);
-    navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
-      () => resolve(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+    navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }), () => resolve(null), options);
   });
+}
+// Exact position first. Indoors that often fails, so then take a rougher one.
+async function getPosition() {
+  if (!navigator.geolocation) return null;
+  const p = await askPosition({ enableHighAccuracy: true, timeout: 9000, maximumAge: 30000 }) || await askPosition({ enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 });
+  if (p) localStorage.setItem('lastPos', JSON.stringify(p));
+  return p;
 }
 function empty(title, text, action) { return h('div', { class: 'empty' }, shopfront({ category: '' }), h('h2', { text: title }), h('p', { text }), action || null); }
 function tag(status) { return h('span', { class: 'tag ' + status, text: t(status) }); }
@@ -144,6 +149,19 @@ async function render() {
   mount();
 }
 window.addEventListener('hashchange', render);
+
+// The Android app calls this when the phone's back button is pressed. false = nothing left to go back to.
+window.onPhoneBack = () => {
+  const panel = document.querySelector('.panel-wrap');
+  if (panel) { panel.click(); return true; }
+  const { name } = route();
+  if (!state.user) { if (name) { go(''); return true; } return false; }
+  if (name === 'shop' && !document.querySelector('.finish') && history.state && history.state.step !== undefined) { history.back(); return true; }
+  const tabs = TABS[state.user.role].map(([k]) => k);
+  if (name === tabs[0] || !name) return false;
+  go(tabs.includes(name) || !tabs.includes(SUBPAGES[name]) ? tabs[0] : SUBPAGES[name]);
+  return true;
+};
 
 async function logOut() { await post('/api/logout'); state.user = null; state.catalog = null; location.hash = ''; render(); }
 async function enter(user) {
