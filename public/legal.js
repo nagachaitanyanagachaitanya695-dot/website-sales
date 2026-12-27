@@ -54,6 +54,7 @@ function renderPrivacy() {
     LEGAL.draft ? h('div', { class: 'note warn' }, h('b', { text: 'Draft, not yet checked by a lawyer' }), h('p', { text: 'Fill in the [square brackets] and have this reviewed before real people use the app.' })) : null,
     h('p', { class: 'small', text: `Version ${LEGAL.version}` }),
     sections,
+    signedIn && state.user.role === 'agent' ? copyTools('/api/privacy/my-data') : null,
     signedIn && state.user.role === 'owner' ? ownerPrivacyTools() : null));
 }
 
@@ -78,6 +79,18 @@ function renderConsent() {
     h('button', { class: 'primary wide', type: 'submit' }, 'Agree and continue'),
     h('a', { class: 'textlink', href: '#/privacy' }, 'Read the privacy notice'),
     h('button', { class: 'textlink', type: 'button', onclick: guard(logOut) }, 'Log out'))));
+}
+
+// Shows a copy of the data as text on the screen. Works the same in the browser and on the phone.
+function copyTools(path, withPhone) {
+  const out = h('pre', { class: 'export' });
+  const go = async (phone) => { out.textContent = 'Loading…'; const d = await api(path + (phone ? `?phone=${encodeURIComponent(phone)}` : '')); out.textContent = JSON.stringify(d, null, 2); };
+  if (!withPhone) return h('section', { class: 'notice' }, h('h2', { text: 'Your copy' }),
+    h('p', { text: 'A copy of everything the app holds about you. Location points are deleted after 30 days.' }),
+    h('button', { class: 'btn', type: 'button', onclick: guard(() => go()) }, 'Show what the app holds about me'), out);
+  return h('form', { class: 'stack', onsubmit: guard(async (e) => { e.preventDefault(); const p = formData(e.target).phone; if (!p) throw new Error('Enter a number'); await go(p); }) },
+    field('Look up a number (copy of its data)', h('input', { name: 'phone', type: 'tel', inputmode: 'numeric', required: true, placeholder: '10-digit mobile number' })),
+    h('button', { class: 'btn', type: 'submit' }, 'Show data for this number'), out);
 }
 
 // Owner tools: stop messages to a number, erase a shop owner's details, erase an agent's location history.
@@ -111,7 +124,7 @@ function ownerPrivacyTools() {
   }) }, field('Erase a field partner’s location history', agentSelect),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'confirm' }), h('span', { text: 'Their pay and visit records stay. Only the location points are deleted.' })),
     h('button', { class: 'btn danger', type: 'submit' }, 'Delete location history'));
-  return h('section', { class: 'notice owner-tools' }, h('h2', { text: 'Requests' }), optout, erase, wipe);
+  return h('section', { class: 'notice owner-tools' }, h('h2', { text: 'Requests' }), copyTools('/api/privacy/export', true), optout, erase, wipe);
 }
 
 PUBLIC_VIEWS.privacy = renderPrivacy;

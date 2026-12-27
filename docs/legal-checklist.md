@@ -15,6 +15,7 @@ before launch.
 | Do not contact | Any "do not contact" number gets no queued message, and pending messages to it are cancelled. Approval re-checks this. | `contact_optouts` |
 | Erase shop owner | Owner tools erase the name, number and notes from every visit and shop, and replace the text of messages. Sent messages stay in the log, anonymised. Adds the number to "do not contact". | `bookings`, `businesses`, `outbox`, `audit_log` |
 | Erase location history | Owner tool deletes an agent's location points and start points. Pay and visit records are kept. | `locations`, `duty_sessions`, `bookings` (location columns cleared) |
+| Copy of data | A field partner can see what the app holds about them (Me → Privacy). The owner can look up a shop owner's number and see its data. Contact details of shop owners are not shown to field partners. | `audit_log` (`data_copy_self`, `data_copy_contact`) |
 | Audit log | Records consent, withdrawal, opt-outs and erasures, without the personal data itself. | `audit_log` |
 | Retention | Location points older than 30 days are deleted every 6 hours. | `src/tracking.js` (`RETENTION_DAYS`) |
 
@@ -37,10 +38,13 @@ Every message still needs a person to approve it before it is sent (existing rul
 7. Google Play: background location needs a justification, a privacy policy URL and a declaration in the Play Console. Are the wording and the screens enough?
 8. Does the owner have to keep a record of processing?
 
+## Drafts for review
+
+- `docs/breach-response.md`: what to do if data leaks. Deadlines still to be filled in.
+- `docs/field-partner-terms-draft.md`: clauses for field partners. Employee or contractor is still to be decided.
+
 ## Known gaps (not built yet)
 
-- No self-service data export ("send me what you hold about me"). Requests are handled by hand with the owner tools.
 - No public unsubscribe link, and the app does not read incoming WhatsApp replies. A "STOP" must be recorded by a person with the owner tools.
-- The 30-day deletion runs on a timer. It is in the code but has not been tested against real data.
-- No written breach procedure yet.
 - The notice and screens are in English only (Hindi later).
+- Copies of data are shown on the screen as text. There is no file download yet.

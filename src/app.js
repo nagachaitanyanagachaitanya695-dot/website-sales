@@ -551,6 +551,32 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     return { erased_visits: bookingIds.length, erased_shops: businessIds.length };
   });
+  // A copy of what the app holds about a field partner. Contact details of shop owners are left out.
+  route('GET', /^\/api\/privacy\/my-data$/, ['agent'], ({ user }) => {
+    const me = db.prepare(`SELECT name, phone, city, agent_type, tracking_consent_at, tracking_consent_version, created_at
+      FROM users WHERE id = ?`).get(user.id);
+    const duty = db.prepare('SELECT started_at, ended_at FROM duty_sessions WHERE agent_id = ? ORDER BY id').all(user.id);
+    const location_points = db.prepare('SELECT lat, lng, accuracy, at FROM locations WHERE agent_id = ? ORDER BY at').all(user.id);
+    const visits = db.prepare(`SELECT k.created_at, b.name AS shop, k.outcome, k.distance_m, k.pay_total
+      FROM bookings k JOIN businesses b ON b.id = k.business_id WHERE k.agent_id = ? ORDER BY k.id`).all(user.id);
+    audit(user.id, 'data_copy_self');
+    return { exported_at: new Date().toISOString(), me, duty_sessions: duty, location_points, visits };
+  });
+  // A copy of what the app holds about one shop owner's number, for a request from that person.
+  route('GET', /^\/api\/privacy\/export$/, ['owner'], ({ query, user }) => {
+    const phone = normalizePhone(query.get('phone'));
+    if (!phone) throw bad('Enter a valid 10-digit mobile number');
+    const shops = db.prepare('SELECT id, name, category, owner_name, phone, address, city, area, status, created_at FROM businesses WHERE phone IS NOT NULL')
+      .all().filter((b) => normalizePhone(b.phone) === phone);
+    const visits = db.prepare(`SELECT k.id, k.created_at, k.outcome, k.budget_band, k.package_key, k.contact_name, k.contact_phone, k.notes,
+      k.summary, b.name AS shop FROM bookings k JOIN businesses b ON b.id = k.business_id
+      WHERE k.contact_phone = ? ORDER BY k.id`).all(phone);
+    const messages = db.prepare('SELECT id, created_at, purpose, channel, status, sent_at, body FROM outbox WHERE recipient = ? ORDER BY id').all(phone);
+    const optout = db.prepare('SELECT reason, at FROM contact_optouts WHERE phone = ?').get(phone) || null;
+    audit(user.id, 'data_copy_contact');
+    return { exported_at: new Date().toISOString(), shops, visits, messages, do_not_contact: optout };
+  });
+
   // Erase one field agent's location history. Pay and visit records are kept.
   route('POST', /^\/api\/privacy\/erase-locations\/(\d+)$/, ['owner'], ({ params, user }) => {
     const id = Number(params[0]);

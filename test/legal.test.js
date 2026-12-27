@@ -117,3 +117,47 @@ test('erasing an agent location history keeps pay and visit records', async (t) 
   assert.equal((await agent('POST', '/api/consent', { tracking: true })).status, 200);
   assert.equal((await agent('POST', '/api/optouts', { phone: '9822011223' })).status, 200);
 });
+
+test('a field partner can see their own data, without shop owners’ contact details', async (t) => {
+  const { agent, shop, db } = await start(t);
+  await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' });
+  await agent('POST', '/api/consent', { tracking: true });
+  await agent('POST', '/api/duty/start', HERE);
+  await agent('POST', '/api/location', { points: [{ lat: HERE.lat, lng: HERE.lng, at: Date.now() }] });
+  await agent('POST', '/api/bookings', { business_id: shop.id, outcome: 'interested', budget_band: '10k_25k', package_key: 'website',
+    contact_name: 'Meena', contact_phone: '9822011223', owner_agreed_contact: true, ...HERE });
+  const copy = await agent('GET', '/api/privacy/my-data');
+  assert.equal(copy.status, 200);
+  assert.equal(copy.data.me.name, 'Ravi');
+  assert.ok(copy.data.location_points.length >= 1);
+  assert.equal(copy.data.visits[0].shop, 'Shree Salon');
+  assert.doesNotMatch(JSON.stringify(copy.data), /9822011223|Meena/);
+  assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'data_copy_self'").get());
+});
+
+test('the owner can copy everything held for one number, including a do-not-contact record', async (t) => {
+  const { agent, owner, shop } = await start(t);
+  await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' });
+  await agent('POST', '/api/consent', { tracking: true });
+  await agent('POST', '/api/bookings', { business_id: shop.id, outcome: 'interested', budget_band: '10k_25k', package_key: 'website',
+    contact_name: 'Meena', contact_phone: '9822011223', owner_agreed_contact: true, ...HERE });
+  const before = await owner('GET', '/api/privacy/export?phone=98220%2011223');
+  assert.equal(before.status, 200);
+  assert.equal(before.data.visits.length, 1); assert.equal(before.data.visits[0].contact_name, 'Meena');
+  assert.equal(before.data.do_not_contact, null);
+  await owner('POST', '/api/optouts', { phone: '9822011223' });
+  assert.equal((await owner('GET', '/api/privacy/export?phone=9822011223')).data.do_not_contact.reason, 'asked to stop');
+  assert.equal((await agent('GET', '/api/privacy/export?phone=9822011223')).status, 403, 'only the owner can look up a number');
+});
+
+test('location points older than 30 days are deleted when the app starts', async (t) => {
+  const db = openDb(':memory:'); ensureOwner(db, ENV, () => {});
+  db.prepare("INSERT INTO users (name, phone, role, pin_hash) VALUES ('Ravi', '9000000002', 'agent', 'x')").run();
+  const session = Number(db.prepare("INSERT INTO duty_sessions (agent_id) VALUES (2)").run().lastInsertRowid);
+  const old = Date.now() - 31 * 86400000; const recent = Date.now() - 86400000;
+  db.prepare('INSERT INTO locations (agent_id, session_id, lat, lng, at) VALUES (2, ?, 1, 1, ?)').run(session, old);
+  db.prepare('INSERT INTO locations (agent_id, session_id, lat, lng, at) VALUES (2, ?, 1, 1, ?)').run(session, recent);
+  const server = http.createServer(createApp({ db, env: ENV, adapter: { name: 'test', async send() { return {}; } } }));
+  t.after(() => server.close());
+  assert.deepEqual(db.prepare('SELECT at FROM locations').all().map((r) => r.at), [recent]);
+});
