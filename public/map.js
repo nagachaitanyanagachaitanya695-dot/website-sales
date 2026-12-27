@@ -64,7 +64,7 @@ const tracker = (() => {
     try {
       await post(batch);
       buf = buf.slice(batch.length); save();
-    } catch (e) { if (e.status === 409) { buf = []; save(); stopLocal(); } } // server says not on duty
+    } catch (e) { if (e.status === 409 || e.status === 403) { buf = []; save(); stopLocal(); } } // not on duty, or no agreement to be tracked
     finally { flushing = false; }
   }
   async function keepAwake() {

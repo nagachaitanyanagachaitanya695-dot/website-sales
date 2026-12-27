@@ -37,6 +37,8 @@ test('full flow: admin adds business, agent visits, owner approves message', asy
   const owner = client(); const agent = client();
 
   assert.equal((await owner('POST', '/api/login', { phone: '+91 90000 00001', pin: '2580' })).status, 200);
+
+  await owner('PUT', '/api/privacy/business', { company: 'Asha Web Services', contact_name: 'Asha', phone: '9000000001' });
   const add = await owner('POST', '/api/users', { name: 'Ravi', phone: '9000000002', pin: '5172', role: 'agent', agent_type: 'freelancer', city: 'Pune' });
   assert.equal(add.status, 200); assert.equal(add.data.user.agent_type, 'freelancer');
 
@@ -122,6 +124,7 @@ test('security: new PIN or switch-off ends old logins; weak PINs refused; roles 
   t.after(() => server.close());
   const owner = client(); const agentPhone1 = client(); const agentPhone2 = client(); const stranger = client();
   await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
+  await owner('PUT', '/api/privacy/business', { company: 'Asha Web Services', contact_name: 'Asha', phone: '9000000001' });
   for (const weak of ['1234', '0000', '9876', '123456']) {
     assert.equal((await owner('POST', '/api/users', { name: 'W', phone: '9000000040', pin: weak })).status, 400, weak);
   }
@@ -138,7 +141,7 @@ test('security: new PIN or switch-off ends old logins; weak PINs refused; roles 
   }
   // Hole 8: an agent cannot make themselves admin or owner.
   assert.equal((await agentPhone1('PATCH', `/api/users/${data.user.id}`, { role: 'owner' })).status, 403);
-  assert.equal((await stranger('POST', '/api/apply', { name: 'X', phone: '9000000042', role: 'owner', consent: true })).status, 200);
+  assert.equal((await stranger('POST', '/api/apply', { name: 'X', phone: '9000000042', role: 'owner', consent: true, adult: true })).status, 200);
   assert.equal((await owner('GET', '/api/users')).data.users.find((u) => u.phone === '9000000042'), undefined);
 
   // Lost phone: owner sets a new PIN -> both phones are logged out at once.

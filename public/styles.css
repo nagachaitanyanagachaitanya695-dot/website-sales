@@ -150,7 +150,11 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { font-size: 20px; font-we
 .welcome.consent .facts li + li { margin-top: 8px; }
 .welcome.consent form { margin-top: 18px; }
 .welcome.consent form .check span { font-size: 17px; line-height: 1.4; }
-.welcome.consent .textlink { color: #fff; }
+.welcome.consent > .textlink { color: #fff; background: none; width: auto; align-self: flex-end; margin-right: 8px; text-decoration: underline; }
+.welcome.consent > .small { color: #fff; margin: 14px 22px 0; line-height: 1.4; }
+.welcome.consent form .textlink { color: var(--blue); background: none; width: 100%; }
+.welcome.consent form .primary { margin-top: 18px; }
+[name=adult] { margin-bottom: 0; } .check + .check { margin-top: 12px; } .check + .primary { margin-top: 18px; }
 .notice + .notice { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
 .notice h2 { margin-bottom: 4px; }
 .notice p { margin: 6px 0 0; line-height: 1.5; color: #36416f; }

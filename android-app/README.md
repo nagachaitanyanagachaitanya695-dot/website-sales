@@ -54,7 +54,8 @@ activity**. Otherwise some phones pause GPS after a while.
 2. Build with `npm run build:release`, then sign the bundle in Android Studio (Build → Generate Signed Bundle) or with a `signingConfig`.
 3. Play Console → App content:
    - **Foreground service: location**. Explain that agents share their location only while on duty, to calculate petrol pay, and upload a short video showing the On duty switch and the notification.
-   - **Privacy policy URL**. Say that location is collected only on duty, used for pay and the owner's live map, and deleted after 30 days.
+   - **Privacy policy URL**. Use `https://YOUR-SITE/#/privacy` (it opens without logging in).
+   - **Account deletion URL**. Use the same page. Field partners close their account at the bottom of it.
    - **Data safety**. Declare precise location, collected and shared with the business owner, not sold.
 4. Release to **Internal testing** first and add your agents' Gmail IDs. That's the fastest route and needs no full review.
 

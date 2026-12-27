@@ -21,6 +21,7 @@ async function start(t, fetchImpl) {
   }; };
   const owner = client(); const agent = client();
   await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
+  await owner('PUT', '/api/privacy/business', { company: 'Asha Web Services', contact_name: 'Asha', phone: '9000000001' });
   await owner('POST', '/api/users', { name: 'Ravi', phone: '9000000002', pin: '5172', role: 'agent', agent_type: 'freelancer', city: 'Pune' });
   assert.equal((await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' })).status, 200);
   await agent('POST', '/api/consent', { tracking: true });

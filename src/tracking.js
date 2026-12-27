@@ -4,7 +4,7 @@
 
 const { trailKm } = require('./pay');
 
-const RETENTION_DAYS = 30;
+const { MAX_DUTY_HOURS } = require('./legal');
 
 function makeTracking(db) {
   const listeners = new Set();
@@ -13,8 +13,16 @@ function makeTracking(db) {
     for (const res of listeners) res.write(msg);
   };
 
-  const activeSession = (agentId) =>
-    db.prepare('SELECT * FROM duty_sessions WHERE agent_id = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1').get(agentId);
+  // Nobody is tracked past a full day's work because they forgot to go off duty.
+  const endLongDuty = () => {
+    const over = `ended_at IS NULL AND started_at <= datetime('now', '-${MAX_DUTY_HOURS} hours')`;
+    if (!db.prepare(`SELECT 1 FROM duty_sessions WHERE ${over}`).get()) return;
+    db.prepare(`UPDATE duty_sessions SET ended_at = datetime(started_at, '+${MAX_DUTY_HOURS} hours') WHERE ${over}`).run();
+  };
+  const activeSession = (agentId) => {
+    endLongDuty();
+    return db.prepare('SELECT * FROM duty_sessions WHERE agent_id = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1').get(agentId);
+  };
   const points = (sessionId, sinceMs = 0) =>
     db.prepare('SELECT lat, lng, accuracy, speed, at FROM locations WHERE session_id = ? AND at >= ? ORDER BY at').all(sessionId, sinceMs);
   const lastPoint = (sessionId) =>
@@ -66,6 +74,7 @@ function makeTracking(db) {
   }
 
   function liveSnapshot() {
+    endLongDuty();
     const sessions = db.prepare(`SELECT d.*, u.name, u.agent_type, u.phone FROM duty_sessions d JOIN users u ON u.id = d.agent_id
       WHERE d.ended_at IS NULL`).all();
     const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
@@ -84,11 +93,7 @@ function makeTracking(db) {
     res.on('close', () => { clearInterval(ping); listeners.delete(res); });
   }
 
-  function prune() {
-    db.prepare('DELETE FROM locations WHERE at < ?').run(Date.now() - RETENTION_DAYS * 86400000);
-  }
-
-  return { activeSession, startDuty, stopDuty, addPoints, points, anchorFor, liveSnapshot, subscribe, broadcast, prune };
+  return { activeSession, startDuty, stopDuty, addPoints, points, anchorFor, liveSnapshot, subscribe, broadcast, endLongDuty };
 }
 
-module.exports = { makeTracking, RETENTION_DAYS };
+module.exports = { makeTracking };

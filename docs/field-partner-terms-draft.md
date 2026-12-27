@@ -1,38 +1,30 @@
-# Field partner terms (draft clauses)
+# Field partner agreement
 
-DRAFT for legal review. Not a contract until a lawyer has checked it and it has been signed.
-Decide first whether field partners are employees or independent contractors. These clauses
-suit a contractor. Employees need different terms.
+Ready to fill in. It is written for **freelancers** (independent contractors): people who choose when and where they
+work. If you set fixed hours, one boss, or a monthly salary, the person is probably an **employee**, whatever the paper
+says. Then you need an appointment letter, minimum wages, and PF and ESI where they apply. Do not use this page for them.
 
-**1. Who we are.** [Company name] ("we") runs the app that field partners use to visit local shops.
+**Between** ______________________ ("the business") **and** ______________________ ("the partner"). Date: ____________
 
-**2. Your work.** You visit the shops we list, tell the owner about our packages, and save the
-result in the app. You are paid as set out in the pay rates shown in the app at the time of the
-visit. Changes to the rates apply only to visits after the change.
+1. **The work.** The partner visits shops shown in the app, explains the packages honestly, and saves each visit. The
+   partner decides when, where and how much to work, and may work for others.
+2. **Pay.** Petrol, time, visit fee, bonus and commission at the rates shown in the app on the day of the visit. New
+   rates apply only to later visits. Paid every ________ to ______________________. Verified visits are paid even if
+   the shop says no. Any deduction needs a written reason.
+3. **Tax.** The partner pays their own income tax. The business deducts TDS where the law requires it.
+4. **Location.** The app records location only on duty, for at most 12 hours at a time, for routes, proof of visit and
+   pay. It is deleted after 30 days. Agreement is given separately in the app and can be taken back there at any time.
+   Pay already earned is still paid.
+5. **Honesty with shop owners.** Say who you are and which business you work for. Do not promise what the package does
+   not include. Tick "the owner said yes" only if they really did. Leave when asked to leave.
+6. **Shop owners' details.** Use them only in the app. Do not copy, share, sell, or message or call from your own phone.
+   Record a request to stop at once.
+7. **Safety and vehicle.** The partner holds a valid licence, insurance and PUC, wears a helmet, and does not use the
+   phone while riding.
+8. **Respect.** No harassment of or by anyone. Report problems to ______________________.
+9. **Age.** The partner is 18 or older.
+10. **Ending it.** Either side can end this with ____ days' notice, or at once for cheating or unsafe conduct. All
+    verified pay is settled within ____ days. The account is then closed.
+11. **Disputes.** Talk first. After that, the courts of ______________________, under Indian law.
 
-**3. Location tracking.** While you are on duty, the app records your location. It also checks
-your location when you save a visit. We use it only to plan routes, confirm visits and work out
-your pay. Going off duty stops tracking. You can withdraw your agreement at any time from the
-Me tab. Withdrawing ends your ability to use the app until you agree again. We keep location
-points for 30 days.
-
-**4. Shop owners' details.** You may collect the owner's name and number only when they give
-them. You must tell them why you are asking (the package follow-up). If the owner asks you to
-stop contacting them, record that in the app straight away. You must not contact anyone who
-asked you to stop. You must not send messages yourself outside the app.
-
-**5. Confidentiality and data.** You keep shop owners' and our details private. You do not copy,
-sell or share them. You use your PIN only yourself and do not share your login.
-
-**6. Payment and tax.** [Pay cycle]. You are responsible for your own tax and any registration
-you need, such as GST. [TDS terms, if applicable, after tax advice.]
-
-**7. Ending the arrangement.** Either side may end this with [notice period]. On ending, your
-access is switched off. You can ask us for a copy of your data, and we will erase your location
-history on request, keeping pay and visit records we are required to keep.
-
-**8. Changes.** We may change the privacy notice. We will ask you to agree again when it changes.
-
-**9. Governing law.** [Governing law and courts, to be confirmed by a lawyer.]
-
-**Signed:** ____________________  **Date:** __________
+Business: ______________________   Partner: ______________________

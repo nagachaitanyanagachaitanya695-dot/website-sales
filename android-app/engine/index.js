@@ -8,8 +8,9 @@ import { Buffer } from 'buffer/';
 import dbModule from '../../src/db.js';
 import appModule from '../../src/app.js';
 import authModule from '../../src/auth.js';
+import legalModule from '../../src/legal.js';
 
-const { openDb } = dbModule; const { createApp, ensureOwner } = appModule; const { makeSessions, normalizePhone, hashPin } = authModule;
+const { openDb } = dbModule; const { createApp, ensureOwner } = appModule; const { makeSessions, normalizePhone, hashPin } = authModule; const { makeBusiness } = legalModule;
 
 // ---------- storage ----------
 const idb = new Promise((resolve, reject) => {
@@ -39,7 +40,14 @@ function flush() {
 function markDirty() { dirty = true; if (!timer) timer = setTimeout(flush, 4000); }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && db) flush(); });
 
+// On a phone the person using the app is the business. Fill in the privacy notice with the details they typed, once.
+function fillBusiness() {
+  const owner = db.prepare(`SELECT name, phone FROM users WHERE role = 'owner'`).get();
+  const business = makeBusiness(db, normalizePhone);
+  if (owner && !business.get()) business.set({ company: owner.name, contact_name: owner.name, phone: owner.phone });
+}
 function start() {
+  fillBusiness();
   const owner = db.prepare(`SELECT phone FROM users WHERE role = 'owner'`).get();
   handler = createApp({ db, env: { SESSION_SECRET: secret, OWNER_WHATSAPP: owner ? owner.phone : '', GOOGLE_MAPS_API_KEY: __MAPS_KEY__ } });
 }

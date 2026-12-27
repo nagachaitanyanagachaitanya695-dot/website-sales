@@ -11,6 +11,7 @@ async function renderToday() {
     owner && s.pending_messages ? h('a', { class: 'callout', href: '#/approve' }, icon('send'), h('span', { class: 'grow' }, h('b', { text: s.pending_messages === 1 ? '1 message waits for you' : `${s.pending_messages} messages wait for you` }), h('small', { text: 'Nothing is sent until you approve it' })), icon('right')) : null,
     s.pending_applications ? h('a', { class: 'callout', href: '#/team' }, icon('users'), h('span', { class: 'grow' }, h('b', { text: s.pending_applications === 1 ? '1 person wants to join' : `${s.pending_applications} people want to join` })), icon('right')) : null,
     h('div', { class: 'numbers' }, num(s.visits_today, 'visits today'), num(s.leads_total, 'said yes', '#/leads'), num(s.won, 'won', '#/leads'), num(s.to_visit, 'left to visit', '#/businesses')),
+    s.business_ready ? null : h('a', { class: 'note warn', href: '#/privacy' }, h('b', { text: 'Fill in your business details' }), h('p', { text: 'The privacy notice needs them. Until then nobody can apply or go on duty.' })),
     h('p', { class: 'pipeline' }, 'Open leads are worth ', h('b', { text: inr(s.open_pipeline_inr_year1) }), ' in the first year.'),
     panel, feed));
 }
@@ -20,14 +21,14 @@ function budgetOf(k) { return k.budget_amount ? inr(k.budget_amount) : state.cat
 function leadCard(k) {
   const yes = k.outcome === 'interested';
   const facts = [['Budget', yes ? budgetOf(k) : null], ['Package', pkgName(k.package_key)], ['Contact', [k.contact_name, k.contact_phone ? '+91 ' + k.contact_phone : null].filter(Boolean).join(', ')],
-    ['Follow up', k.follow_up_date], ['Notes', k.notes], ['Visited by', k.agent_name], ['Agent pay', k.pay_total + k.pay_commission ? inr(k.pay_total + k.pay_commission) : null]].filter((x) => x[1]);
+    ['May we contact?', yes ? (k.owner_agreed_contact ? 'Yes, they agreed' : 'No. Do not call or message.') : null], ['Follow up', k.follow_up_date], ['Notes', k.notes], ['Visited by', k.agent_name], ['Agent pay', k.pay_total + k.pay_commission ? inr(k.pay_total + k.pay_commission) : null]].filter((x) => x[1]);
   return h('article', { class: 'lead-card' }, h('div', { class: 'line' }, shopfront({ name: k.business_name, category: k.category, painted: yes }),
     h('div', { class: 'grow' }, h('h2', { text: k.business_name }), h('p', { text: when(k.created_at) })), tag(k.outcome)),
   h('dl', { class: 'facts' }, facts.map(([l, v]) => h('div', {}, h('dt', { text: l }), h('dd', { text: v })))),
   k.pay_note ? h('p', { class: 'why', text: k.pay_note }) : null,
   h('div', { class: 'line' }, h('div', { class: 'grow' }, select('status', [['new', 'New'], ['contacted', 'Contacted'], ['won', 'Won'], ['lost', 'Lost']], k.status, { 'aria-label': 'Status of ' + k.business_name,
     onchange: guard(async (e) => { const v = e.target.value; await api('/api/bookings/' + k.id, { method: 'PATCH', body: { status: v } }); toast(v === 'won' ? 'Won! The agent gets commission.' : 'Saved'); }) })),
-  k.contact_phone ? h('a', { class: 'round solid', href: 'tel:+91' + k.contact_phone, 'aria-label': 'Call ' + k.business_name }, icon('phone')) : null));
+  k.contact_phone && k.owner_agreed_contact ? h('a', { class: 'round solid', href: 'tel:+91' + k.contact_phone, 'aria-label': 'Call ' + k.business_name }, icon('phone')) : null));
 }
 async function renderLeads() {
   const list = h('div', {}); let kind = 'interested';
@@ -74,7 +75,7 @@ async function renderBusinesses() {
     list.replaceChildren(...(rows.length ? rows.map(shopLine) : [empty('No shops here', 'Agents find shops around them automatically. You can also add one.')]));
   }
   const shopLine = (b) => h('details', { class: 'row-open' }, h('summary', {}, h('span', { class: 'grow' }, h('b', { text: b.name }), h('small', { text: [b.category, b.area !== 'Nearby' ? b.area : null, b.city].filter(Boolean).join(', ') })), tag(b.status), icon('down')),
-    b.phone ? h('p', {}, h('a', { href: 'tel:+91' + b.phone, text: '+91 ' + b.phone })) : null, b.lat == null ? h('p', { class: 'why', text: 'No map location yet' }) : null,
+    b.phone ? h('p', { text: '+91 ' + b.phone }) : null, b.lat == null ? h('p', { class: 'why', text: 'No map location yet' }) : null,
     field('Who should visit?', select('assigned_to', [['', 'Any agent'], ...agents.map((a) => [a.id, a.name])], b.assigned_to ?? '', { onchange: guard(async (e) => { await api('/api/businesses/' + b.id, { method: 'PATCH', body: { assigned_to: e.target.value || null } }); toast('Saved'); }) })),
     h('div', { class: 'pair' }, h('a', { class: 'btn', href: '#/shop/' + b.id }, 'Open'), h('button', { type: 'button', onclick: guard(async () => { await post(`/api/businesses/${b.id}/has-website`); toast('Removed: it has a website'); load(); }) }, 'Has a website')));
   const importForm = h('form', { onsubmit: guard(async (e) => {

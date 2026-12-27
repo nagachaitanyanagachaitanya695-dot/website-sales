@@ -10,7 +10,8 @@ const { makeSettings, costPerKm } = require('./settings');
 const { computeVisitPay, commissionFor, trailKm } = require('./pay');
 const { makeTracking } = require('./tracking');
 const { makeDiscovery } = require('./discover');
-const { LEGAL_VERSION } = require('./legal');
+const { LEGAL_VERSION, RETENTION, makeBusiness, pruneOldData } = require('./legal');
+const nodeCrypto = require('node:crypto');
 
 const DEFAULT_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const DEFAULT_ATTRIBUTION = '&copy; OpenStreetMap contributors';
@@ -66,8 +67,10 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   const settings = makeSettings(db);
   const tracking = makeTracking(db);
   const discovery = makeDiscovery(db, { env, fetchImpl });
-  tracking.prune();
-  setInterval(() => tracking.prune(), 6 * 3600000).unref();
+  const business = makeBusiness(db, normalizePhone);
+  const prune = () => { tracking.endLongDuty(); pruneOldData(db); };
+  prune();
+  setInterval(prune, 6 * 3600000).unref();
   const tileUrl = env.MAP_TILE_URL || DEFAULT_TILES;
   const tileOrigin = new URL(tileUrl.replace(/\{s\}/, 'a').replace(/\{[^}]+\}/g, '0')).origin.replace('://a.', '://*.');
   // Google Maps browser key: a SECRET in the server environment, never in code. Browsers must receive it to draw the map,
@@ -76,7 +79,11 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   if (env.GOOGLE_MAPS_API_KEY && !googleKey) console.warn('[maps] GOOGLE_MAPS_API_KEY looks malformed — using the free map instead');
   const SECURITY_HEADERS = securityHeaders(tileOrigin, Boolean(googleKey));
 
-  const userById = (id) => db.prepare('SELECT id, name, phone, role, agent_type, city, active, tracking_consent_at FROM users WHERE id = ?').get(id);
+  // An agreement to an older version of the notice does not count: tracking_consent_at is then empty and the app asks again.
+  const userById = (id) => db.prepare(`SELECT id, name, phone, role, agent_type, city, active,
+    CASE WHEN tracking_consent_version = '${LEGAL_VERSION}' THEN tracking_consent_at END AS tracking_consent_at FROM users WHERE id = ?`).get(id);
+  // Nobody can agree to anything until they can see who is responsible for their details.
+  const requireBusiness = () => { if (!business.get()) throw new HttpError(409, 'The owner has to fill in the business details first (More, Privacy and data)'); };
   const endSessions = (id) => db.prepare('UPDATE users SET session_ver = session_ver + 1 WHERE id = ?').run(id);
   const optedOut = (phone) => Boolean(phone && db.prepare('SELECT 1 FROM contact_optouts WHERE phone = ?').get(phone));
   // Audit entries say what happened, never the personal data itself.
@@ -84,14 +91,20 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   // Field agents must agree to location tracking before any location is recorded.
   const requireTracking = (user) => {
     if (user.role !== 'agent') return;
-    const row = db.prepare('SELECT tracking_consent_at FROM users WHERE id = ?').get(user.id);
-    if (!row?.tracking_consent_at) throw new HttpError(403, 'Read the location notice and agree to continue');
+    if (!userById(user.id)?.tracking_consent_at) throw new HttpError(403, 'Read the location notice and agree to continue');
+  };
+  const eraseLocations = (id) => {
+    const n = db.prepare('DELETE FROM locations WHERE agent_id = ?').run(id).changes;
+    db.prepare('UPDATE duty_sessions SET start_lat = NULL, start_lng = NULL WHERE agent_id = ?').run(id);
+    db.prepare('UPDATE bookings SET agent_lat = NULL, agent_lng = NULL WHERE agent_id = ?').run(id);
+    return n;
   };
   // Stops every future message to this number and cancels any message still waiting for approval.
   const addOptOut = (phone, reason, userId) => {
     db.prepare('INSERT OR REPLACE INTO contact_optouts (phone, reason) VALUES (?, ?)').run(phone, reason);
     db.prepare(`UPDATE outbox SET status = 'rejected', decided_at = datetime('now'), error = 'Asked not to be contacted'
-      WHERE recipient = ? AND status = 'pending_approval'`).run(phone);
+      WHERE recipient = ? AND status = 'pending_approval' AND purpose <> 'owner_summary'`).run(phone);
+    db.prepare('UPDATE bookings SET owner_agreed_contact = 0 WHERE contact_phone = ?').run(phone);
     audit(userId, 'contact_optout', reason);
   };
   const checkNewPin = (pin) => {
@@ -191,6 +204,8 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   route('POST', /^\/api\/businesses$/, ['owner', 'admin', 'agent'], ({ body, user }) => {
     if (body.has_website === true || body.has_website === 'yes') throw bad('This shop already has a website, so there is no need to visit it.');
     const b = readBusinessInput(body);
+    // A field partner asks for the owner's name and number during the visit, together with the owner's agreement. Not here.
+    if (user.role === 'agent') { b.phone = null; b.owner_name = null; }
     if (user.role === 'agent' && b.lat === null) throw bad('Stand at the shop and turn on location, so the shop goes on the map');
     if (b.lat !== null) {
       const twin = db.prepare('SELECT lat, lng FROM businesses WHERE lower(name) = lower(?) AND lat IS NOT NULL').all(b.name)
@@ -344,8 +359,8 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
 
   route('POST', /^\/api\/bookings$/, ['owner', 'admin', 'agent'], ({ body, user }) => {
     requireTracking(user);
-    const business = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(body.business_id));
-    if (!business || (user.role === 'agent' && business.assigned_to && business.assigned_to !== user.id)) throw new HttpError(404, 'Business not found');
+    const shop = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(body.business_id));
+    if (!shop || (user.role === 'agent' && shop.assigned_to && shop.assigned_to !== user.id)) throw new HttpError(404, 'Business not found');
     const outcome = body.outcome || 'interested';
     if (!['interested', 'not_interested', 'call_back'].includes(outcome)) throw bad('Unknown outcome');
     const k = {
@@ -363,15 +378,19 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
     if (k.budget_amount !== null) k.budget_amount = Math.round(k.budget_amount);
     if (k.package_key && !catalog.getPackage(k.package_key)) throw bad('Unknown package');
     if (body.contact_phone && !k.contact_phone) throw bad('Contact phone must be a valid 10-digit Indian mobile number');
+    // The owner's name and number are kept only if they agreed. A request to stop always wins.
+    const stopPhone = body.owner_asked_stop === true ? k.contact_phone : null;
+    if (body.owner_asked_stop === true || optedOut(k.contact_phone)) k.owner_agreed_contact = 0;
+    if (!k.owner_agreed_contact) { k.contact_name = null; k.contact_phone = null; }
     if (k.follow_up_date && !/^\d{4}-\d{2}-\d{2}$/.test(k.follow_up_date)) throw bad('Follow-up date must be YYYY-MM-DD');
     if (outcome === 'interested') {
       if (!k.budget_band && k.budget_amount === null) throw bad('Question 1: ask the owner for their budget');
       if (!k.package_key) throw bad('Question 2: ask which package they want');
     }
-    k.distance_m = k.agent_lat !== null && k.agent_lng !== null && business.lat != null
-      ? distanceMeters(k.agent_lat, k.agent_lng, business.lat, business.lng) : null;
+    k.distance_m = k.agent_lat !== null && k.agent_lng !== null && shop.lat != null
+      ? distanceMeters(k.agent_lat, k.agent_lng, shop.lat, shop.lng) : null;
     const agent = userById(user.id);
-    const summary = buildSummary({ booking: k, business, agent });
+    const summary = buildSummary({ booking: k, business: shop, agent });
     // Agent pay for this visit: petrol per km + time + visit fee (+ lead bonus). Only if they were at the shop.
     const session = tracking.activeSession(user.id);
     const anchor = session ? tracking.anchorFor(user.id, session) : null;
@@ -382,7 +401,7 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       distanceFromShopM: k.distance_m, outcome, contactPhone: k.contact_phone,
     }) : { at_shop: null, travel_km: null, travel_minutes: null, pay_travel: 0, pay_time: 0, pay_visit: 0, pay_bonus: 0, pay_total: 0, pay_note: null };
     // An agent could type in a shop that does not exist, so point those visits out to the owner before paying.
-    if (user.role === 'agent' && business.source === 'agent' && business.created_by === user.id) {
+    if (user.role === 'agent' && shop.source === 'agent' && shop.created_by === user.id) {
       pay.pay_note = [pay.pay_note, 'Agent added this shop — check it is real'].filter(Boolean).join('; ');
     }
 
@@ -392,14 +411,17 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       const r = db.prepare(`INSERT INTO bookings (business_id, agent_id, outcome, budget_band, budget_amount, package_key, contact_name,
         contact_phone, notes, follow_up_date, agent_lat, agent_lng, distance_m, summary, session_id, travel_km, travel_minutes, at_shop,
         pay_travel, pay_time, pay_visit, pay_bonus, pay_total, pay_note, owner_agreed_contact)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(business.id, user.id, k.outcome, k.budget_band, k.budget_amount,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(shop.id, user.id, k.outcome, k.budget_band, k.budget_amount,
         k.package_key, k.contact_name, k.contact_phone, k.notes, k.follow_up_date, k.agent_lat, k.agent_lng, k.distance_m, summary,
         session?.id ?? null, pay.travel_km, pay.travel_minutes, pay.at_shop, pay.pay_travel, pay.pay_time, pay.pay_visit, pay.pay_bonus,
         pay.pay_total, pay.pay_note, k.owner_agreed_contact);
       bookingId = Number(r.lastInsertRowid);
       const newStatus = outcome === 'interested' ? 'lead' : outcome === 'not_interested' ? 'not_interested' : 'visited';
-      db.prepare('UPDATE businesses SET status = ? WHERE id = ?').run(newStatus, business.id);
-      if (body.owner_asked_stop === true && k.contact_phone) addOptOut(k.contact_phone, 'asked at the visit', user.id);
+      db.prepare('UPDATE businesses SET status = ? WHERE id = ?').run(newStatus, shop.id);
+      if (body.owner_asked_stop === true) {
+        for (const p of new Set([stopPhone, shop.phone && normalizePhone(shop.phone)])) if (p) addOptOut(p, 'asked at the visit', user.id);
+        db.prepare('UPDATE businesses SET owner_name = NULL, phone = NULL WHERE id = ?').run(shop.id);
+      }
       // Real messages are only QUEUED here. The owner must approve each one before it is sent.
       if (ownerWhatsApp) {
         outbox.queue({ bookingId, purpose: 'owner_summary', channel: 'whatsapp', recipient: ownerWhatsApp, body: summary, createdBy: user.id });
@@ -407,13 +429,14 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       // Only when the owner agreed at the shop, and has not asked us to stop.
       if (outcome === 'interested' && k.contact_phone && k.owner_agreed_contact && !optedOut(k.contact_phone)) {
         const pkg = catalog.getPackage(k.package_key);
+        const sender = business.get();
         const greet = k.contact_name ? `Namaste ${k.contact_name} ji` : 'Namaste';
         outbox.queue({ bookingId, purpose: 'shop_followup', channel: 'whatsapp', recipient: k.contact_phone, createdBy: user.id,
-          body: `${greet}, thank you for your time today at ${business.name}. As discussed, here are the details of our ${pkg.name} package: setup ${catalog.formatINR(pkg.setup)} + ${catalog.formatINR(pkg.monthly)}/month. Our team will call you shortly to take it forward.` });
+          body: `${greet}, thank you for your time today at ${shop.name}. As discussed, here are the details of our ${pkg.name} package: setup ${catalog.formatINR(pkg.setup)} + ${catalog.formatINR(pkg.monthly)}/month. ${sender ? `This is ${sender.company}. ` : ''}You agreed to this message at your shop. Reply STOP and we will not contact you again.` });
       }
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
-    tracking.broadcast('booking', { agent_id: user.id, business_id: business.id, outcome, lat: business.lat, lng: business.lng });
+    tracking.broadcast('booking', { agent_id: user.id, business_id: shop.id, outcome, lat: shop.lat, lng: shop.lng });
     return { booking: db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId) };
   });
 
@@ -511,6 +534,7 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
   // An agent agrees (or withdraws) for location tracking. Withdrawing also ends any duty session.
   route('POST', /^\/api\/consent$/, ['agent'], ({ body, user }) => {
     if (body.tracking === true) {
+      requireBusiness();
       db.prepare(`UPDATE users SET tracking_consent_at = datetime('now'), tracking_consent_version = ? WHERE id = ?`).run(LEGAL_VERSION, user.id);
       audit(user.id, 'tracking_consent_given', LEGAL_VERSION);
     } else if (body.tracking === false) {
@@ -519,6 +543,60 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       audit(user.id, 'tracking_consent_withdrawn');
     } else throw bad('Say whether you agree to location tracking');
     return { user: userById(user.id) };
+  });
+  // Public: who is responsible for the data, how long it is kept, and which version of the notice is in force.
+  route('GET', /^\/api\/public\/notice$/, null, () => ({ version: LEGAL_VERSION, business: business.get(), retention: RETENTION }));
+  route('PUT', /^\/api\/privacy\/business$/, ['owner'], ({ body, user }) => {
+    const saved = business.set(body); audit(user.id, 'business_details_changed');
+    return { business: saved };
+  });
+  // Public: a shop owner stops all messages and calls, without needing an account.
+  const stopHits = new Map();
+  route('POST', /^\/api\/public\/stop$/, null, ({ body, req }) => {
+    const phone = normalizePhone(body.phone);
+    if (!phone) throw bad('Enter a valid 10-digit mobile number');
+    const ip = clientIp(req); const now = Date.now();
+    for (const [k, v] of stopHits) if (!v.some((t) => t > now - 3600000)) stopHits.delete(k);
+    const hits = (stopHits.get(ip) || []).filter((t) => t > now - 3600000);
+    if (hits.length >= 5) throw new HttpError(429, 'Too many requests from this network. Try later.');
+    stopHits.set(ip, [...hits, now]);
+    addOptOut(phone, 'asked on the website', null);
+    return { ok: true };
+  });
+  // WhatsApp replies (Meta webhook). A reply that says STOP puts the number on the do-not-contact list. Other replies are not stored.
+  route('GET', /^\/api\/whatsapp\/webhook$/, null, ({ query, res }) => {
+    if (!env.WHATSAPP_VERIFY_TOKEN || query.get('hub.verify_token') !== env.WHATSAPP_VERIFY_TOKEN) throw new HttpError(403, 'Not allowed');
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+    res.end(String(query.get('hub.challenge') || '').slice(0, 200));
+    return STREAMING;
+  });
+  route('POST', /^\/api\/whatsapp\/webhook$/, null, ({ body, req }) => {
+    if (!env.WHATSAPP_APP_SECRET) throw new HttpError(403, 'Not allowed');
+    const good = Buffer.from('sha256=' + nodeCrypto.createHmac('sha256', env.WHATSAPP_APP_SECRET).update(req.rawBody || '').digest('hex'));
+    const got = Buffer.from(String(req.headers['x-hub-signature-256'] || ''));
+    if (got.length !== good.length || !nodeCrypto.timingSafeEqual(got, good)) throw new HttpError(403, 'Not allowed');
+    const list = (v) => (Array.isArray(v) ? v : []);
+    for (const m of list(body.entry).flatMap((e) => list(e?.changes)).flatMap((c) => list(c?.value?.messages))) {
+      const words = String(m?.text?.body || m?.button?.text || '').trim().toLowerCase();
+      const phone = normalizePhone(m?.from);
+      if (phone && /^(stop|unsubscribe|cancel|band karo|बंद करो|बंद|रोको)\b|^(बंद|रोको)/.test(words)) addOptOut(phone, 'replied STOP on WhatsApp', null);
+    }
+    return { ok: true };
+  });
+  // A field partner closes their own account. Location goes at once; pay records stay for the accounts.
+  route('POST', /^\/api\/privacy\/close-account$/, ['agent'], ({ body, user }) => {
+    if (body.confirm !== true) throw bad('Confirm that you want to close your account');
+    if (tracking.activeSession(user.id)) tracking.stopDuty(user);
+    db.exec('BEGIN');
+    try {
+      eraseLocations(user.id);
+      db.prepare('UPDATE users SET active = 0, city = NULL, tracking_consent_at = NULL, tracking_consent_version = NULL WHERE id = ?').run(user.id);
+      db.prepare('DELETE FROM applications WHERE phone = ?').run(user.phone);
+      endSessions(user.id);
+      audit(user.id, 'account_closed_self');
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    return { ok: true };
   });
   // Someone asks us to stop contacting their number.
   route('POST', /^\/api\/optouts$/, ['owner', 'agent'], ({ body, user }) => {
@@ -585,9 +663,7 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
     db.exec('BEGIN');
     let deleted;
     try {
-      deleted = db.prepare('DELETE FROM locations WHERE agent_id = ?').run(id).changes;
-      db.prepare('UPDATE duty_sessions SET start_lat = NULL, start_lng = NULL WHERE agent_id = ?').run(id);
-      db.prepare('UPDATE bookings SET agent_lat = NULL, agent_lng = NULL WHERE agent_id = ?').run(id);
+      deleted = eraseLocations(id);
       audit(user.id, 'erase_locations', `agent ${id}, ${deleted} points`);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -617,6 +693,8 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
     applyHits.set(ip, [...hits, now]);
     const phone = normalizePhone(body.phone); const name = str(body.name, 80);
     if (!name || !phone) throw bad('Name and a valid 10-digit mobile number are required');
+    requireBusiness();
+    if (body.adult !== true) throw bad('You must be 18 or older to apply');
     if (body.consent !== true) throw bad('Read the privacy notice and tick the box to agree before you apply');
     if (db.prepare('SELECT id FROM users WHERE phone = ?').get(phone)) throw new HttpError(409, 'This number already has an account. Log in instead.');
     if (db.prepare(`SELECT id FROM applications WHERE phone = ? AND status = 'pending'`).get(phone)) return { ok: true };
@@ -660,6 +738,7 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       by_package: byPackage,
       messaging_mode: (adapter || pickAdapter(env)).name,
       owner_whatsapp_set: Boolean(ownerWhatsApp),
+      business_ready: Boolean(business.get()),
     };
   });
 
@@ -700,7 +779,8 @@ function createApp({ db, env = process.env, adapter, fetchImpl } = {}) {
       req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(new HttpError(413, 'Request too large')); req.destroy(); } else chunks.push(c); });
       req.on('end', () => {
         if (!chunks.length) return resolve({});
-        try { const v = JSON.parse(Buffer.concat(chunks).toString('utf8')); resolve(v && typeof v === 'object' ? v : {}); }
+        req.rawBody = Buffer.concat(chunks); // webhooks sign the exact bytes
+        try { const v = JSON.parse(req.rawBody.toString('utf8')); resolve(v && typeof v === 'object' ? v : {}); }
         catch { reject(bad('Invalid JSON')); }
       });
       req.on('error', reject);

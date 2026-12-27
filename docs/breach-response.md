@@ -1,28 +1,27 @@
-# Data breach response (draft)
+# If data leaks: what to do
 
-DRAFT for legal review. The timelines and who must be told come from the Digital Personal Data
-Protection Act, 2023 and its rules. Check the current rules before using this.
+Print this and keep it. The person in charge is the owner, unless you name someone else here: ____________
 
-## Who does what
-- **Incident lead:** [name, role]. Decides the steps and signs the record.
-- **Technical lead:** [name]. Stops the leak and keeps the evidence.
-- **Contact for regulators and the public:** [name, email, phone].
+## In the first hour
+1. **Stop it.** Lost phone or shared PIN: set a new PIN in Team, which logs that person out everywhere. Server or
+   key problem: change `SESSION_SECRET` (logs everyone out) and every API key.
+2. **Write down** what happened, when it started, when you noticed, whose data, and what you did. Delete no logs.
 
-## Steps
-1. **Notice it.** Anyone who sees possible leaks (a lost phone, a shared login, a strange owner log-in,
-   a message sent to the wrong number) tells the incident lead the same day.
-2. **Stop it.** Change the owner PIN and session secret if a login may be exposed. Turn off the
-   affected account. Remove public access to any shared link.
-3. **Write it down.** Start a record: what happened, when it started and was found, which data and
-   which people, and what has been done. The audit log in the app (`audit_log`) shows consents,
-   withdrawals, opt-outs and erasures. Do not delete logs.
-4. **Assess the risk** to the people affected: location, contact details, earnings, PINs.
-5. **Tell the authorities and the people** the law requires, within the time it requires.
-   [Insert the current deadlines and the Data Protection Board contact after legal review.]
-6. **Fix the cause** and check the fix. Update the notice if the way data is used has changed.
-7. **Review.** After the incident, note what would have stopped it, and update this document.
+## Within 6 hours
+Report the cyber incident to **CERT-In** (cert-in.org.in). Its 2022 directions set a 6-hour limit from noticing.
+Check on their site which incidents count and the current address to write to.
 
-## Messages (drafts)
-- To the people affected: what happened, what data, what we have done, what they can do (change
-  their PIN, ask us to erase), and who to contact.
-- To the owner: the same facts in plain words, and the steps taken so far.
+## As soon as you can, the same day if possible
+Tell every affected person, in plain words. Use this text:
+
+> On [date] some of your details in our app may have been seen by someone who should not have them. This includes
+> [name / number / location / earnings]. We have [what you did]. You can [change your PIN / watch for odd calls /
+> ask us to erase your details]. Questions: [name, number].
+
+## Data Protection Board of India
+From 13 May 2027 (18 months after the DPDP Rules were published) you must tell the Board **without delay**, and send a
+full report **within 72 hours** of noticing: what happened, how many people, the cause, what you fixed, and that you
+told the people affected. There is no "too small to report" limit in the summaries we read.
+
+## Afterwards
+Fix the cause, test the fix, and write down what would have prevented it.

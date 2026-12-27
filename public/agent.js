@@ -94,8 +94,8 @@ async function renderShop(id) {
       h('div', { class: 'body' }, h('h1', { text: b.name }),
         h('p', { class: 'lead' }, [b.category || 'Shop', b.area !== 'Nearby' ? `in ${b.area}` : null].filter(Boolean).join(' ')),
         b.address ? h('p', { text: b.address }) : null,
-        h('div', { class: 'pair' }, h('a', { class: 'btn', href: b.directions_url, target: '_blank', rel: 'noopener' }, icon('nav'), 'Directions'),
-          b.phone ? h('a', { class: 'btn', href: 'tel:+91' + b.phone }, icon('phone'), 'Call') : null),
+        // No call button: a sales call to an owner who has not agreed breaks the telemarketing rules. Visit instead.
+        h('a', { class: 'btn', href: b.directions_url, target: '_blank', rel: 'noopener' }, icon('nav'), 'Directions'),
         visits.length ? h('div', { class: 'note' }, h('b', { text: 'Visited before' }), ...visits.slice(0, 3).map((x) => h('p', {}, `${when(x.created_at)}: ${t(x.outcome).toLowerCase()} (${x.agent_name})`))) : null,
         h('h2', { text: 'What to do at the shop' }),
         h('ol', { class: 'todo' }, h('li', { text: 'Show the owner a website with their shop name on it.' }), h('li', { text: 'Ask their budget.' }), h('li', { text: 'Ask which package they want.' }), h('li', { text: 'Save their number.' }))),
@@ -168,17 +168,17 @@ async function renderShop(id) {
   function contactConsent() {
     const tick = (key) => (e) => { answers[key] = e.target.checked; };
     return h('div', { class: 'consent-box' },
-      h('p', { text: 'We keep the owner’s name and number to follow up on the package. We message them only if they agree below, and only after a person approves the message.' }),
+      h('p', { text: 'Read this to the owner: “May we keep your name and number, and message or call you about this package? You can say stop at any time.”' }),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'owner_agreed_contact', checked: answers.owner_agreed_contact, onchange: tick('owner_agreed_contact') }),
-        h('span', { text: 'The owner agreed we may message or call them about the package.' })),
+        h('span', { text: 'The owner said yes. Without this tick, their name and number are not saved.' })),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'owner_asked_stop', checked: answers.owner_asked_stop, onchange: tick('owner_asked_stop') }),
         h('span', { text: 'The owner asked us not to contact them.' })));
   }
   async function callBack() {
     const r = await ask({ title: 'Call back later', text: 'The shop stays on your list.', actions: [['save', 'Save']],
       body: h('div', {}, field('When?', h('input', { name: 'follow_up_date', type: 'date', value: answers.follow_up_date })), field('Mobile number', h('input', { name: 'contact_phone', type: 'tel', inputmode: 'numeric', value: answers.contact_phone })),
-        field('Notes', h('input', { name: 'notes', value: answers.notes }))) });
-    if (r) { Object.assign(answers, { follow_up_date: r.follow_up_date, contact_phone: r.contact_phone, notes: r.notes }); await submit('call_back'); }
+        field('Notes', h('input', { name: 'notes', value: answers.notes })), contactConsent()) });
+    if (r) { Object.assign(answers, { follow_up_date: r.follow_up_date, contact_phone: r.contact_phone, notes: r.notes, owner_agreed_contact: Boolean(r.owner_agreed_contact), owner_asked_stop: Boolean(r.owner_asked_stop) }); await submit('call_back'); }
   }
   async function saidNo() {
     const r = await ask({ title: 'They said no', text: 'It still counts as a visit.', actions: [['save', 'Save visit']], body: field('Why? (optional)', h('input', { name: 'notes' })) });
@@ -197,7 +197,7 @@ async function renderShop(id) {
       h('h1', { text: yes ? `${b.name} said yes!` : k.outcome === 'call_back' ? 'Saved. Call them back later.' : 'Visit saved' }),
       agent ? h('div', { class: 'earned' }, h('strong', { text: inr(k.pay_total) }), h('span', { text: 'earned for this visit' })) : null,
       agent && yes ? h('p', { text: 'You also earn commission when they pay for the package.' }) : null,
-      yes && !k.owner_agreed_contact ? h('p', { class: 'why', text: 'They did not agree to a follow-up, so no message will be sent.' }) : null,
+      yes && !k.owner_agreed_contact ? h('p', { class: 'why', text: 'They did not agree to a follow-up, so their name and number were not saved and no message will be sent.' }) : null,
       agent && k.pay_note ? h('p', { class: 'why', text: k.pay_note }) : null),
     h('div', { class: 'dock' }, h('button', { class: 'primary wide', type: 'button', onclick: () => go(agent ? 'shops' : 'today') }, agent ? 'Next shop' : 'Done'),
       agent ? h('a', { class: 'btn quiet', href: '#/earnings' }, 'See my earnings') : null));
@@ -224,7 +224,7 @@ async function renderAdd() {
   field('Kind of shop', select('category', kinds.map((x) => [x, x]), 'Shop', { onchange: draw })),
   h('fieldset', { class: 'yesno' }, h('legend', { text: 'Do they have a website?' }),
     h('div', { class: 'options two' }, [['no', 'No website'], ['yes', 'Yes']].map(([v, l]) => h('label', { class: 'option' }, h('input', { type: 'radio', name: 'has_website', value: v, required: true }), h('span', { class: 'option-box' }, h('b', { text: l })))))),
-  field("Owner's mobile (optional)", h('input', { name: 'phone', type: 'tel', inputmode: 'numeric' })),
+  staff ? field('Shop phone (optional)', h('input', { name: 'phone', type: 'tel', inputmode: 'numeric' }), 'Only a number the shop made public or gave you.') : null,
   h('div', { class: 'pair' }, field('Area', h('input', { name: 'area', required: staff })), field('City', h('input', { name: 'city', value: state.user.city || '', required: staff }))),
   staff ? field('Google Maps link (optional)', h('input', { name: 'maps_link' }), 'Paste the link of the shop. Without it, your own location is used.') : null, where,
   h('button', { class: 'primary wide', type: 'submit' }, 'Add shop'));

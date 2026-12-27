@@ -139,7 +139,7 @@ async function render() {
   // A field partner must agree to location tracking before anything else in the app (the privacy page stays open).
   if (state.user.role === 'agent' && !state.user.tracking_consent_at && route().name !== 'privacy') {
     nav.classList.add('hidden'); document.body.className = 'signed-out';
-    renderConsent();
+    await renderConsent();
     return mount();
   }
   const myTabs = TABS[state.user.role];

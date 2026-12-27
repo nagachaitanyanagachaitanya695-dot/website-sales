@@ -1,50 +1,59 @@
-# Legal checklist for review
+# Legal checklist
 
-This app is built to support privacy and consent. It is not legal advice, and it is not yet
-approved for real people. A lawyer or chartered accountant should review the points below
-before launch.
+What the app now does by itself, and what only you can do. This is careful preparation, not a lawyer's opinion.
+Nobody can promise "fully legal" from code alone: it also depends on how the business is run.
 
-## What is built
+## The app does this by itself
 
-| Area | What the app does | Where it is recorded |
-|---|---|---|
-| Privacy notice | Plain-English notice at `#/privacy`, shown to everyone (signed in or not). Marked as a draft until `LEGAL.draft` is set to `false` in `public/legal.js`. | Version string in `public/legal.js` and `src/legal.js` |
-| Field partner agreement | Agents must agree to location tracking before using the app. Withdrawing from the Me tab stops duty and asks again next time. | `users.tracking_consent_at`, `users.tracking_consent_version` |
-| Applicants | The apply form needs a tick for the privacy notice. | `applications.consent_at`, `applications.consent_version` |
-| Shop owners | Follow-up messages are queued only if the owner agreed at the shop (tick box on the visit form). | `bookings.owner_agreed_contact` |
-| Do not contact | Any "do not contact" number gets no queued message, and pending messages to it are cancelled. Approval re-checks this. | `contact_optouts` |
-| Erase shop owner | Owner tools erase the name, number and notes from every visit and shop, and replace the text of messages. Sent messages stay in the log, anonymised. Adds the number to "do not contact". | `bookings`, `businesses`, `outbox`, `audit_log` |
-| Erase location history | Owner tool deletes an agent's location points and start points. Pay and visit records are kept. | `locations`, `duty_sessions`, `bookings` (location columns cleared) |
-| Copy of data | A field partner can see what the app holds about them (Me → Privacy). The owner can look up a shop owner's number and see its data. Contact details of shop owners are not shown to field partners. | `audit_log` (`data_copy_self`, `data_copy_contact`) |
-| Audit log | Records consent, withdrawal, opt-outs and erasures, without the personal data itself. | `audit_log` |
-| Retention | Location points older than 30 days are deleted every 6 hours. | `src/tracking.js` (`RETENTION_DAYS`) |
+| Rule | What the app does |
+|---|---|
+| Say who is responsible | Nobody can agree, apply or go on duty until the owner's business name and contact are filled in. They are shown to everyone. |
+| Clear notice | `#/privacy`, in English and Hindi, open without logging in. States each purpose, who receives data, how long it is kept, and rights. |
+| Real agreement | Separate tick, never pre-ticked. If the notice version changes, everyone is asked again. |
+| Shop owner's agreement | Without the tick "the owner said yes", the name and number are not saved at all. No call button before that. |
+| Stop | At the visit, by the owner's tools, on the public page without a login, or by replying STOP on WhatsApp. Stop always wins, also over messages already waiting. |
+| A person approves every message | Unchanged. The message names the business and says how to stop. |
+| Keep only as long as needed | Location 30 days. Not a customer 12 months. Applications 6 months. Customers and pay 8 years. Log 3 years. Deleted by the app. |
+| Limits on tracking | Only on duty, only after agreement, ends by itself after 12 hours. |
+| Copy, erase, close account | Partners do it themselves. The owner has tools for shop owners. |
+| Adults only | 18+ tick for applicants and partners. |
 
-Every message still needs a person to approve it before it is sent (existing rule).
+## Only you can do this
 
-## Fill in before launch
+**Before anyone except you uses it**
+- [ ] Open More, then Privacy and data. Check the business name, contact person, number and email. They are public.
+- [ ] Each freelancer signs `docs/field-partner-terms-draft.md`. Employees need an appointment letter instead.
+- [ ] Teach partners to read the question to the owner aloud and tick honestly. They earn a bonus when an owner gives a
+      number, so spot-check by asking a few owners.
+- [ ] Run a shared server on HTTPS, with keys saved as secrets.
 
-- `public/legal.js`: company name, privacy email, grievance officer, retention for visits, leads and pay (`[period to be set after legal review]`), and `draft: false`.
-- Bump `LEGAL_VERSION` in `src/legal.js` and `LEGAL.version` in `public/legal.js` whenever the notice text changes. Field partners will be asked to agree again.
-- Set up the hosting provider's secrets and backups (see the security notes in the README).
+**When money starts coming in**
+- [ ] Register the business as your CA advises (sole proprietor is usually simplest; Udyam registration is free).
+- [ ] GST: ask the CA when you must register. Then show prices with GST and give proper invoices.
+- [ ] TDS on partners' commission, and yearly income tax: ask the CA.
+- [ ] Written order for each shop: what they get, price, monthly fee, how to cancel, refund.
 
-## Questions for the lawyer or CA
+**Messages and calls**
+- [ ] Do not make bulk sales calls or SMS from ordinary 10-digit numbers. TRAI's 2025 rules move promotional calls to the
+      140 series and need registration. Calling back an owner who asked you to is a different thing; keep the record.
+- [ ] WhatsApp through Meta's official API: use approved templates outside the 24-hour window, and set
+      `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` so STOP works. From your own phone, add each STOP by hand.
 
-1. Is the field partner's agreement enough for location tracking, or does the freelancer contract also need a tracking clause? Are they employees or contractors?
-2. How long should visit, lead and pay records be kept (income tax, GST and TDS rules)? The notice currently has a blank.
-3. Do follow-up WhatsApp messages to shop owners who agreed in person meet the WhatsApp Business policy and TRAI's DND rules? Do phone calls need separate consent?
-4. What must the DPDP Act notice say, and does the business need a named grievance officer or data protection contact?
-5. What is the breach procedure, and who reports to the Data Protection Board and to affected people, and within what time?
-6. Google Maps and OpenStreetMap: what attribution and storage limits apply to the data the app keeps?
-7. Google Play: background location needs a justification, a privacy policy URL and a declaration in the Play Console. Are the wording and the screens enough?
-8. Does the owner have to keep a record of processing?
+**Maps**
+- [ ] The free OpenStreetMap pictures are for light use. For a growing team set `MAP_TILE_URL` to a paid provider or use
+      a Google Maps key. Keep the map credit visible.
+- [ ] Do not copy shop lists out of Google Maps into the app. Google's terms do not allow it.
 
-## Drafts for review
+**Dates**
+- [ ] Until 13 May 2027 the older IT Act rules on privacy (SPDI Rules 2011) still apply; after that the DPDP Act duties
+      apply in full. The app is built for the stricter one.
+- [ ] Before that date ask a lawyer: (1) does Rule 8 make us keep some data and logs for at least one year even when
+      someone asks us to erase, (2) do 30 days for location and instant erasure still fit, (3) is the Hindi notice right,
+      and which other languages do we need?
 
-- `docs/breach-response.md`: what to do if data leaks. Deadlines still to be filled in.
-- `docs/field-partner-terms-draft.md`: clauses for field partners. Employee or contractor is still to be decided.
+## What this is based on
 
-## Known gaps (not built yet)
-
-- No public unsubscribe link, and the app does not read incoming WhatsApp replies. A "STOP" must be recorded by a person with the owner tools.
-- The notice and screens are in English only (Hindi later).
-- Copies of data are shown on the screen as text. There is no file download yet.
+Law-firm and government summaries found by search in December 2026. The official Gazette text could not be opened from
+the build environment, so a lawyer should check the wording against it. The retention periods (12 months, 8 years and so
+on) are our own careful choices, not numbers copied from one law. The Hindi text was written by an AI and needs a native
+reader. If the breach plan (`docs/breach-response.md`) is ever needed, check the current deadlines first.

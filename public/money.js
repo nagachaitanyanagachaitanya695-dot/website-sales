@@ -83,15 +83,16 @@ async function renderSettings() {
 async function renderJoin() {
   let rates = null; try { rates = await api('/api/public/rates'); } catch { /* show the form anyway */ }
   const form = h('form', { onsubmit: guard(async (e) => {
-    await post('/api/apply', { ...formData(e.target), consent: e.target.consent.checked });
+    await post('/api/apply', { ...formData(e.target), consent: e.target.consent.checked, adult: e.target.adult.checked });
     form.replaceChildren(h('h2', { text: 'Application sent' }), h('p', { text: 'We will call you. If you are selected, you get a PIN to log in with your mobile number.' })); fx.confetti();
   }) },
   field('Your name', h('input', { name: 'name', required: true })), field('Mobile number', h('input', { name: 'phone', type: 'tel', inputmode: 'numeric', required: true })),
   h('div', { class: 'pair' }, field('City', h('input', { name: 'city' })), field('Areas you know well', h('input', { name: 'area' }))),
   field('How do you travel?', select('vehicle', [['bike', 'Bike or scooter'], ['cycle', 'Cycle'], ['none', 'No vehicle']], 'bike')),
   field('Sales experience', h('input', { name: 'experience' })), field('How would you convince a shop owner?', h('textarea', { name: 'pitch', rows: 3, required: true })),
+  h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'adult', required: true }), h('span', { text: 'I am 18 or older.' })),
   h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'consent', required: true }),
-    h('span', {}, 'I have read the ', h('a', { href: '#/privacy', text: 'privacy notice' }), ' and agree that my details and, if I join, my location while on duty are used as described.')),
+    h('span', {}, 'I have read the ', h('a', { href: '#/privacy', text: 'privacy notice' }), ' and agree that these answers are used to decide on my application. हिंदी में भी उपलब्ध।')),
   h('button', { class: 'primary wide', type: 'submit' }, 'Send application'));
   put(pageHead('Become a field partner', 'Visit shops near you that have no website', '#/'), h('div', { class: 'body' }, rates ? [h('h2', { text: 'What you are paid' }), rateTable(rates)] : null, h('h2', { text: 'Apply' }), form));
 }

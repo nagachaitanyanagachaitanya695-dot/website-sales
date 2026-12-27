@@ -60,9 +60,10 @@ test('live tracking → paid visit → commission on Won → payout; join reques
   t.after(() => server.close());
   const owner = client(); const agent = client(); const anon = client();
   await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
+  await owner('PUT', '/api/privacy/business', { company: 'Asha Web Services', contact_name: 'Asha', phone: '9000000001' });
 
   // Only approved people become agents.
-  assert.equal((await anon('POST', '/api/apply', { name: 'Kiran', phone: '9000000005', city: 'Bengaluru', vehicle: 'bike', pitch: 'I sold insurance door to door for 3 years', consent: true })).status, 200);
+  assert.equal((await anon('POST', '/api/apply', { name: 'Kiran', phone: '9000000005', city: 'Bengaluru', vehicle: 'bike', pitch: 'I sold insurance door to door for 3 years', consent: true, adult: true })).status, 200);
   const apps = (await owner('GET', '/api/applications')).data.applications;
   assert.equal(apps[0].status, 'pending');
   assert.equal((await agent('POST', '/api/login', { phone: '9000000005', pin: '4917' })).status, 401);
@@ -95,7 +96,7 @@ test('live tracking → paid visit → commission on Won → payout; join reques
   assert.equal(live.agents[0].trail.length, 4);
 
   const b = (await agent('POST', '/api/bookings', { business_id: shop.id, outcome: 'interested', budget_band: '10k_25k', package_key: 'website',
-    contact_phone: '9000000003', lat: 12.988, lng: 77.6401 })).data.booking;
+    contact_phone: '9000000003', owner_agreed_contact: true, lat: 12.988, lng: 77.6401 })).data.booking;
   assert.equal(b.at_shop, 1);
   assert.ok(b.travel_km >= 1.9 && b.travel_km <= 2.1, `travel ${b.travel_km}`);
   assert.ok(b.travel_minutes >= 29 && b.travel_minutes <= 31);
