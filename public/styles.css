@@ -143,3 +143,22 @@ fieldset { border: 0; margin: 0; padding: 0; } legend { font-size: 20px; font-we
 @media (min-width: 900px) { .signed-in { background: var(--sky); } .signed-in main { background: #fff; } }
 @media (max-width: 350px) { body { font-size: 16px; } .chip { padding: 6px 12px; } .front { width: 66px; height: 55px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* Privacy notice, the agent agreement and the consent box on the visit form */
+.welcome.consent .lead, .welcome.consent .facts { margin: 0 22px; }
+.welcome.consent .lead { font-size: 18px; margin-bottom: 14px; }
+.welcome.consent .facts { padding-left: 18px; line-height: 1.45; }
+.welcome.consent .facts li + li { margin-top: 8px; }
+.welcome.consent form { margin-top: 18px; }
+.welcome.consent form .check span { font-size: 17px; line-height: 1.4; }
+.welcome.consent .textlink { color: #fff; }
+.notice + .notice { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.notice h2 { margin-bottom: 4px; }
+.notice p { margin: 6px 0 0; line-height: 1.5; color: #36416f; }
+.note.warn { background: #fff3cf; } .note.warn p { color: #5f3e00; }
+.small { font-size: 14px; color: var(--soft); }
+.consent-box { margin-top: 16px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 14px; }
+.consent-box > p { color: var(--soft); font-size: 15.5px; line-height: 1.45; margin-bottom: 10px; }
+.consent-box .check { margin: 10px 0 0; }
+.owner-tools .stack { margin-top: 14px; }
+.owner-tools .check { margin: 10px 0; }
+.btn.danger { background: var(--red); color: #fff; }

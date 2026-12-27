@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS outbox (
 
 const CREATE_EXTRA = `
 CREATE TABLE IF NOT EXISTS map_searches (cell TEXT PRIMARY KEY, radius_m INTEGER NOT NULL, at INTEGER NOT NULL);
+-- Numbers that asked not to be contacted. Nothing is ever queued or sent to them.
+CREATE TABLE IF NOT EXISTS contact_optouts (phone TEXT PRIMARY KEY, reason TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')));
+-- Who changed what about personal data, and when. Never holds the personal data itself.
+CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now')), user_id INTEGER, action TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS duty_sessions (
   id INTEGER PRIMARY KEY,
@@ -104,7 +108,14 @@ const BOOKING_PAY_COLUMNS = {
   pay_travel: 'INTEGER DEFAULT 0', pay_time: 'INTEGER DEFAULT 0', pay_visit: 'INTEGER DEFAULT 0',
   pay_bonus: 'INTEGER DEFAULT 0', pay_commission: 'INTEGER DEFAULT 0', pay_total: 'INTEGER DEFAULT 0',
   pay_note: 'TEXT', paid_at: 'TEXT',
+  owner_agreed_contact: 'INTEGER NOT NULL DEFAULT 0', // owner said we may message or call them about the package
 };
+// Consent records. Each one stores the notice version the person saw.
+const USER_CONSENT_COLUMNS = {
+  tracking_consent_at: 'TEXT',       // field agent agreed to location tracking; NULL = not agreed or withdrawn
+  tracking_consent_version: 'TEXT',
+};
+const APPLICATION_CONSENT_COLUMNS = { consent_at: 'TEXT', consent_version: 'TEXT' };
 
 const BUSINESS_COLUMNS = {
   has_website: 'INTEGER NOT NULL DEFAULT 0', // 1 = already has a website, so nobody needs to visit
@@ -118,10 +129,12 @@ function openDb(file) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   db.exec(CREATE_EXTRA);
-  const have = new Set(db.prepare('PRAGMA table_info(bookings)').all().map((c) => c.name));
-  for (const [col, type] of Object.entries(BOOKING_PAY_COLUMNS)) {
-    if (!have.has(col)) db.exec(`ALTER TABLE bookings ADD COLUMN ${col} ${type}`);
-  }
+  const addColumns = (table, columns) => {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const [col, type] of Object.entries(columns)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  };
+  addColumns('bookings', BOOKING_PAY_COLUMNS);
+  addColumns('applications', APPLICATION_CONSENT_COLUMNS);
   const bizCols = new Set(db.prepare('PRAGMA table_info(businesses)').all().map((c) => c.name));
   for (const [col, type] of Object.entries(BUSINESS_COLUMNS)) {
     if (!bizCols.has(col)) db.exec(`ALTER TABLE businesses ADD COLUMN ${col} ${type}`);
@@ -130,6 +143,7 @@ function openDb(file) {
   const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
   // Bumped whenever a PIN changes or an account is switched off: every old login for that person stops working.
   if (!userCols.has('session_ver')) db.exec('ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0');
+  addColumns('users', USER_CONSENT_COLUMNS);
   return db;
 }
 

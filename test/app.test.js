@@ -46,6 +46,7 @@ test('full flow: admin adds business, agent visits, owner approves message', asy
   await owner('POST', '/api/businesses', { name: 'Far Away Shop', city: 'Pune', area: 'Hinjewadi', lat: 18.59, lng: 73.73 });
 
   assert.equal((await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' })).status, 200);
+  await agent('POST', '/api/consent', { tracking: true });
   assert.equal((await agent('GET', '/api/businesses')).status, 403, 'agents cannot use admin list');
   const near = await agent('GET', '/api/nearby?lat=18.5080&lng=73.8080&radius_km=2');
   assert.deepEqual(near.data.businesses.map((b) => b.name), ['Shree Salon']);
@@ -55,7 +56,7 @@ test('full flow: admin adds business, agent visits, owner approves message', asy
   assert.equal(missing.status, 400); assert.match(missing.data.error, /budget/);
 
   const booking = await agent('POST', '/api/bookings', { business_id: biz.data.business.id, outcome: 'interested', budget_band: '10k_25k',
-    package_key: 'whatsapp_bot', contact_name: 'Meena', contact_phone: '9000000003', lat: 18.5075, lng: 73.8078 });
+    package_key: 'whatsapp_bot', contact_name: 'Meena', contact_phone: '9000000003', owner_agreed_contact: true, lat: 18.5075, lng: 73.8078 });
   assert.equal(booking.status, 200);
   assert.match(booking.data.booking.summary, /Budget: ₹10,000 – ₹25,000/);
   assert.match(booking.data.booking.summary, /Package: WhatsApp Bot/);
@@ -126,6 +127,7 @@ test('security: new PIN or switch-off ends old logins; weak PINs refused; roles 
   }
   const { data } = await owner('POST', '/api/users', { name: 'Asha', phone: '9000000041', pin: '7302', role: 'agent' });
   await agentPhone1('POST', '/api/login', { phone: '9000000041', pin: '7302' });
+  await agentPhone1('POST', '/api/consent', { tracking: true });
   await agentPhone2('POST', '/api/login', { phone: '9000000041', pin: '7302' });
   assert.equal((await agentPhone1('GET', '/api/me')).status, 200);
 
@@ -136,7 +138,7 @@ test('security: new PIN or switch-off ends old logins; weak PINs refused; roles 
   }
   // Hole 8: an agent cannot make themselves admin or owner.
   assert.equal((await agentPhone1('PATCH', `/api/users/${data.user.id}`, { role: 'owner' })).status, 403);
-  assert.equal((await stranger('POST', '/api/apply', { name: 'X', phone: '9000000042', role: 'owner' })).status, 200);
+  assert.equal((await stranger('POST', '/api/apply', { name: 'X', phone: '9000000042', role: 'owner', consent: true })).status, 200);
   assert.equal((await owner('GET', '/api/users')).data.users.find((u) => u.phone === '9000000042'), undefined);
 
   // Lost phone: owner sets a new PIN -> both phones are logged out at once.

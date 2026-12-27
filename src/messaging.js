@@ -49,6 +49,8 @@ function pickAdapter(env = process.env) {
 function makeOutbox(db, adapter) {
   return {
     queue({ bookingId, purpose, channel, recipient, body, createdBy }) {
+      // Someone who asked not to be contacted never gets a message queued.
+      if (recipient && db.prepare('SELECT 1 FROM contact_optouts WHERE phone = ?').get(recipient)) return null;
       const r = db.prepare(`INSERT INTO outbox (booking_id, purpose, channel, recipient, body, created_by)
         VALUES (?, ?, ?, ?, ?, ?)`).run(bookingId ?? null, purpose, channel, recipient, body, createdBy ?? null);
       return Number(r.lastInsertRowid);
@@ -74,6 +76,10 @@ function makeOutbox(db, adapter) {
       const msg = db.prepare('SELECT * FROM outbox WHERE id = ?').get(id);
       if (!msg) throw Object.assign(new Error('Message not found'), { status: 404 });
       if (msg.status !== 'pending_approval') throw Object.assign(new Error(`Message is already ${msg.status}`), { status: 409 });
+      if (db.prepare('SELECT 1 FROM contact_optouts WHERE phone = ?').get(msg.recipient)) {
+        db.prepare(`UPDATE outbox SET status='rejected', decided_by=?, decided_at=datetime('now'), error='Asked not to be contacted' WHERE id=?`).run(user.id, id);
+        throw Object.assign(new Error('This person asked not to be contacted, so the message was not sent'), { status: 409 });
+      }
       // Claim it first so a double-click cannot send twice.
       const claim = db.prepare(`UPDATE outbox SET status='approved', decided_by=?, decided_at=datetime('now')
         WHERE id=? AND status='pending_approval'`).run(user.id, id);

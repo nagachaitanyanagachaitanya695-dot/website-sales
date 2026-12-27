@@ -70,7 +70,7 @@ function shopRow(b, i) {
 async function renderShop(id) {
   const { business: b, history: visits } = await api('/api/businesses/' + Number(id));
   const cat = state.catalog;
-  const answers = { budget_band: null, budget_amount: '', package_key: null, contact_name: b.owner_name || '', contact_phone: b.phone || '', follow_up_date: '', notes: '' };
+  const answers = { budget_band: null, budget_amount: '', package_key: null, contact_name: b.owner_name || '', contact_phone: b.phone || '', follow_up_date: '', notes: '', owner_agreed_contact: false, owner_asked_stop: false };
   const steps = [stepShow, stepBudget, stepPackage, stepContact];
   let step = 0;
   const bar = h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': 1, 'aria-valuemax': steps.length, 'aria-label': 'Visit' }, steps.map(() => h('i')));
@@ -161,7 +161,18 @@ async function renderShop(id) {
       field('Notes', h('textarea', { name: 'notes', rows: 3, maxlength: 1000, oninput: keep('notes') }, answers.notes)));
   }
   function stepContact() {
-    return { title: 'Who should we call?', sub: 'We contact them only after the message is approved.', next: 'Save this lead', content: contactFields(true) };
+    return { title: 'Who should we call?', sub: 'We contact them only after the message is approved.', next: 'Save this lead',
+      content: h('div', {}, contactFields(true), contactConsent()) };
+  }
+  // Ask the owner, in plain words, before any follow-up. Nothing is sent to them unless they agree here.
+  function contactConsent() {
+    const tick = (key) => (e) => { answers[key] = e.target.checked; };
+    return h('div', { class: 'consent-box' },
+      h('p', { text: 'We keep the owner’s name and number to follow up on the package. We message them only if they agree below, and only after a person approves the message.' }),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'owner_agreed_contact', checked: answers.owner_agreed_contact, onchange: tick('owner_agreed_contact') }),
+        h('span', { text: 'The owner agreed we may message or call them about the package.' })),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'owner_asked_stop', checked: answers.owner_asked_stop, onchange: tick('owner_asked_stop') }),
+        h('span', { text: 'The owner asked us not to contact them.' })));
   }
   async function callBack() {
     const r = await ask({ title: 'Call back later', text: 'The shop stays on your list.', actions: [['save', 'Save']],
@@ -186,6 +197,7 @@ async function renderShop(id) {
       h('h1', { text: yes ? `${b.name} said yes!` : k.outcome === 'call_back' ? 'Saved. Call them back later.' : 'Visit saved' }),
       agent ? h('div', { class: 'earned' }, h('strong', { text: inr(k.pay_total) }), h('span', { text: 'earned for this visit' })) : null,
       agent && yes ? h('p', { text: 'You also earn commission when they pay for the package.' }) : null,
+      yes && !k.owner_agreed_contact ? h('p', { class: 'why', text: 'They did not agree to a follow-up, so no message will be sent.' }) : null,
       agent && k.pay_note ? h('p', { class: 'why', text: k.pay_note }) : null),
     h('div', { class: 'dock' }, h('button', { class: 'primary wide', type: 'button', onclick: () => go(agent ? 'shops' : 'today') }, agent ? 'Next shop' : 'Done'),
       agent ? h('a', { class: 'btn quiet', href: '#/earnings' }, 'See my earnings') : null));
@@ -243,7 +255,9 @@ async function renderMe() {
     h('div', { class: 'menu' },
       h('a', { href: '#/earnings' }, icon('wallet'), h('span', { text: 'My earnings' }), icon('right')),
       h('a', { href: '#/visits' }, icon('list'), h('span', { text: 'My visits' }), icon('right')),
+      h('a', { href: '#/privacy' }, icon('settings'), h('span', { text: 'Privacy and my data' }), icon('right')),
       phone ? switchButton('owner') : h('button', { type: 'button', onclick: guard(leave) }, icon('logout'), h('span', { text: 'Log out' }))),
+    h('div', { class: 'stack' }, h('button', { class: 'textlink', type: 'button', onclick: guard(withdrawTracking) }, 'Withdraw location agreement')),
     phone ? h('div', { class: 'note' }, h('b', { text: 'Saved on this phone' }), h('p', { text: 'Your shops, visits and earnings are kept on this phone only. Uninstalling the app deletes them.' })) : null));
 }
 function switchButton(role) {
@@ -251,6 +265,12 @@ function switchButton(role) {
     if (tracker.onDuty) throw new Error('Go off duty first');
     await phone.switchTo(role); await enter((await api('/api/me')).user);
   }) }, icon('swap'), h('span', {}, role === 'owner' ? 'Switch to owner view' : 'Switch to field agent view', h('small', { text: role === 'owner' ? 'Leads, message approval, pay rates' : 'Find shops and visit them' })), icon('right'));
+}
+// Withdrawing stops tracking. The app then asks for the agreement again before it can be used.
+async function withdrawTracking() {
+  if (tracker.onDuty) throw new Error('Go off duty first');
+  const { user } = await post('/api/consent', { tracking: false });
+  state.user = user; render();
 }
 async function leave() {
   if (tracker.onDuty) throw new Error('Go off duty before you log out');

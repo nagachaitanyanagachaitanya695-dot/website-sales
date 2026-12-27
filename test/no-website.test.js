@@ -23,6 +23,7 @@ async function start(t, fetchImpl) {
   await owner('POST', '/api/login', { phone: '9000000001', pin: '2580' });
   await owner('POST', '/api/users', { name: 'Ravi', phone: '9000000002', pin: '5172', role: 'agent', agent_type: 'freelancer', city: 'Pune' });
   assert.equal((await agent('POST', '/api/login', { phone: '9000000002', pin: '5172' })).status, 200);
+  await agent('POST', '/api/consent', { tracking: true });
   return { db, owner, agent };
 }
 const nearby = async (who) => (await who('GET', `/api/nearby?lat=${HERE.lat}&lng=${HERE.lng}&radius_km=2`)).data.businesses.map((b) => b.name);

@@ -120,6 +120,7 @@ async function renderMore() {
   const item = (href, ic, label, small) => h('a', { href }, icon(ic), h('span', {}, label, small ? h('small', { text: small }) : null), icon('right'));
   put(pageHead(state.user.name, '+91 ' + mobile(state.user.phone)), h('div', { class: 'body' }, h('div', { class: 'menu' },
     item('#/businesses', 'store', 'Shops without a website'), item('#/payouts', 'wallet', 'Agent payouts'), item('#/settings', 'settings', 'Pay rates', 'Petrol, time, commission'),
+    item('#/privacy', 'settings', 'Privacy and data', 'Notice, stop requests, erasing data'),
     phone ? switchButton('agent') : h('button', { type: 'button', onclick: guard(logOut) }, icon('logout'), h('span', { text: 'Log out' })))));
 }
 Object.assign(VIEWS, { today: renderToday, leads: renderLeads, approve: renderApprove, businesses: renderBusinesses, team: renderTeam, more: renderMore });

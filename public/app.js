@@ -105,7 +105,7 @@ const TABS = {
   owner: [['today', 'map'], ['leads', 'list'], ['approve', 'send'], ['team', 'users'], ['more', 'more']],
 };
 // Pages reached from another page: [who can open it, which tab stays lit].
-const SUBPAGES = { shop: 'shops', join: 'team', payouts: 'more', businesses: 'more', settings: 'more', shops: 'more', visits: 'more', add: 'more' };
+const SUBPAGES = { shop: 'shops', join: 'team', payouts: 'more', businesses: 'more', settings: 'more', shops: 'more', visits: 'more', add: 'more', privacy: 'more' };
 const VIEWS = {};        // name → function that builds the page
 const PUBLIC_VIEWS = {}; // for people who are not logged in (apply page)
 const cleanups = [];     // run before every re-render (close live streams, remove maps)
@@ -136,6 +136,12 @@ async function render() {
     return mount();
   }
   if (!state.catalog) state.catalog = await api('/api/catalog');
+  // A field partner must agree to location tracking before anything else in the app (the privacy page stays open).
+  if (state.user.role === 'agent' && !state.user.tracking_consent_at && route().name !== 'privacy') {
+    nav.classList.add('hidden'); document.body.className = 'signed-out';
+    renderConsent();
+    return mount();
+  }
   const myTabs = TABS[state.user.role];
   let { name, arg } = route();
   const isTab = myTabs.some(([k]) => k === name);
